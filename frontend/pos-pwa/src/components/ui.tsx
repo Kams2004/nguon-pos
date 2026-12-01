@@ -98,10 +98,21 @@ const PILL_TONES = {
   info: "bg-blue-50 text-secondary ring-secondary/15",
 } as const;
 
-export function Pill({ tone, children, dot = false }: { tone: keyof typeof PILL_TONES; children: ReactNode; dot?: boolean }) {
+export function Pill({
+  tone,
+  children,
+  dot = false,
+  className = "",
+}: {
+  tone: keyof typeof PILL_TONES;
+  children: ReactNode;
+  dot?: boolean;
+  /** e.g. "max-w-full" for a badge holding a name that must not run out of its card. */
+  className?: string;
+}) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${PILL_TONES[tone]}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${PILL_TONES[tone]} ${className}`}
     >
       {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
       {children}

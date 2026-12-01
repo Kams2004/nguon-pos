@@ -17,11 +17,21 @@ export function TerminalState({ t: terminal }: { t: TerminalStatus }) {
         </Pill>
       )}
       {terminal.loggedIn && terminal.currentUserName && terminal.online ? (
-        <Pill tone="info">{t("reports.terminal.connected", { name: terminal.currentUserName })}</Pill>
+        // A long name is cut with "…" (full name on hover), never past the card's edge.
+        <Pill tone="info" className="min-w-0 max-w-full">
+          <span className="truncate" title={terminal.currentUserName}>
+            {t("reports.terminal.connected", { name: terminal.currentUserName })}
+          </span>
+        </Pill>
       ) : terminal.loggedIn && terminal.currentUserName ? (
         // Went offline without logging out (tab closed, network lost): the
         // session is still open on that device, but nobody is "connected" now.
-        <Pill tone="warning">{t("reports.terminal.lastUser", { name: terminal.currentUserName })}</Pill>
+        <>
+          <Pill tone="warning">{t("reports.terminal.sessionOpen")}</Pill>
+          <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground" title={terminal.currentUserName}>
+            {t("reports.terminal.lastUserName", { name: terminal.currentUserName })}
+          </span>
+        </>
       ) : (
         <Pill tone="neutral">{t("reports.terminal.noUser")}</Pill>
       )}

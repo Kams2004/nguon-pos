@@ -62,7 +62,8 @@ export default defineMessages({
     "reports.breakdown.moreTills_one": "Voir plus ({count} autre caisse)",
     "reports.breakdown.moreTills_other": "Voir plus ({count} autres caisses)",
     "reports.terminal.connected": "Connecté : {name}",
-    "reports.terminal.lastUser": "Dernier utilisateur : {name} (session non fermée)",
+    "reports.terminal.sessionOpen": "Session non fermée",
+    "reports.terminal.lastUserName": "Dernier : {name}",
     "reports.terminal.noUser": "Aucun utilisateur",
 
     // Dashboard
@@ -348,7 +349,8 @@ export default defineMessages({
     "reports.breakdown.moreTills_one": "Show more ({count} more till)",
     "reports.breakdown.moreTills_other": "Show more ({count} more tills)",
     "reports.terminal.connected": "Signed in: {name}",
-    "reports.terminal.lastUser": "Last user: {name} (session not closed)",
+    "reports.terminal.sessionOpen": "Session not closed",
+    "reports.terminal.lastUserName": "Last: {name}",
     "reports.terminal.noUser": "No user",
 
     // Dashboard
