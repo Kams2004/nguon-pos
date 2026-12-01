@@ -187,7 +187,8 @@ export const api = {
 
   listAudit(
     token: string,
-    params: { page?: number; size?: number; category?: string; q?: string } = {},
+    /** gate: a gate id, or "none" for back-office activity; userId: one person's activity. */
+    params: { page?: number; size?: number; category?: string; q?: string; gate?: string; userId?: string } = {},
   ): Promise<{ content: AuditEntry[]; totalElements: number }> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));

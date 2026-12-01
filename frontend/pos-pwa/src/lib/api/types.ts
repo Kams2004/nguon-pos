@@ -260,7 +260,18 @@ export type ScanPage = {
   duplicateCount: number;
 };
 
-export type AuditCategory = "AUTH" | "USER" | "CATALOG" | "SETTINGS" | "MEDIA" | "SALE" | "VOID" | "SCAN" | "TERMINAL" | "SUBSCRIPTION";
+export type AuditCategory =
+  | "AUTH"
+  | "USER"
+  | "CATALOG"
+  | "SETTINGS"
+  | "MEDIA"
+  | "SALE"
+  | "VOID"
+  | "SCAN"
+  | "PRINT"
+  | "TERMINAL"
+  | "SUBSCRIPTION";
 
 export type SubscriptionSettings = {
   moduleEnabled: boolean;
@@ -325,6 +336,8 @@ export type AuditEntry = {
   entityType: string | null;
   entityId: string | null;
   summary: string;
+  /** The gate it happened at; null: back-office or platform activity. */
+  gateId?: string | null;
 };
 
 export type MediaItem = {

@@ -1,5 +1,7 @@
 import { useEffect } from "react";
-import { clearSession, loadSession, type Session } from "../offline/session";
+import { clearSession, getOrCreateTerminalId, loadSession, type Session } from "../offline/session";
+import { api } from "../api/client";
+import { isEdgeMode } from "../platform";
 
 /**
  * A till session ends by itself after this long without anyone touching the
@@ -32,6 +34,8 @@ export function loadActiveSession(): Session | null {
   if (s?.assignedGateId) {
     const last = lastActivity();
     if (last === null || Date.now() - last > IDLE_LIMIT_MS) {
+      // A browser till tells central the session is over (a desktop till's server does it itself).
+      if (!isEdgeMode() && s.bootstrap) api.terminalLogout(s.token, getOrCreateTerminalId()).catch(() => {});
       clearSession();
       return null;
     }

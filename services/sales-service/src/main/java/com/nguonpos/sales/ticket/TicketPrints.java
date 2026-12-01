@@ -63,7 +63,7 @@ public class TicketPrints {
         }
         if (inserted == 0 || !reprint) return;
         String what = numbers.size() == 1 ? "du billet " + numbers.getFirst() : "de " + numbers.size() + " billets (" + String.join(", ", numbers) + ")";
-        audit.recordAs(userId, userName, "SALES", "TICKET_REPRINTED", "TRANSACTION", transactionId,
+        audit.recordAs(userId, userName, "PRINT", "TICKET_REPRINTED", "TRANSACTION", transactionId,
                 "Réimpression " + what + " — " + highest + "e impression, par " + userName + " à « " + deviceLabel + " »"
                         + (reason != null && !reason.isBlank() ? " — motif : " + reason : ""));
         Map<String, Object> event = new LinkedHashMap<>();

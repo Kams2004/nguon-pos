@@ -230,6 +230,15 @@ class EdgeSyncIntegrationTest {
                 String.class, sale.toString());
         assertThat(journal).contains(number).contains("2e impression").contains("Papier coincé");
 
+        // The journal shows it under its gate, as a print — not among back-office activity.
+        HttpResponse<String> atGate = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/audit?category=PRINT&gate=" + gate))
+                .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(atGate.statusCode()).as(atGate.body()).isEqualTo(200);
+        assertThat(atGate.body()).contains(number).contains("\"gateId\":\"" + gate + "\"");
+        HttpResponse<String> backOffice = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/audit?category=PRINT&gate=none"))
+                .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(backOffice.body()).doesNotContain(number);
+
         // Listed for the reports (the first print is not a reprint)…
         HttpResponse<String> list = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/reprints"))
                 .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());

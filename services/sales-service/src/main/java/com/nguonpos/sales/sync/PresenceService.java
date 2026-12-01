@@ -48,7 +48,9 @@ public class PresenceService {
         boolean wasOnline = t.isOnline();
         UUID userId = AuditService.actorId(claims);
         String userName = AuditService.actorName(claims);
-        boolean userChanged = !t.isLoggedIn() || !userId.equals(t.getCurrentUserId());
+        // Another person, or the same one now working at another gate: a new session.
+        boolean gateChanged = t.getGateId() != null && !t.getGateId().equals(request.gateId());
+        boolean userChanged = !t.isLoggedIn() || !userId.equals(t.getCurrentUserId()) || gateChanged;
         if (userChanged && t.isLoggedIn() && t.getCurrentUserId() != null) {
             // Someone else took over the till: the previous session ends.
             endSession(t.getId(), wasOnline ? Instant.now() : null);

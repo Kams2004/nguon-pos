@@ -39,14 +39,35 @@ public class AuditService {
     }
 
     public void record(Claims actor, String category, String action, String entityType, Object entityId, String summary) {
-        recordAs(actorId(actor), actorName(actor), category, action, entityType, entityId, summary);
+        // A till's own token names its gate: the fallback when the entry's subject doesn't.
+        String gate = actor != null ? actor.get("assignedGateId", String.class) : null;
+        write(actorId(actor), actorName(actor), category, action, entityType, entityId, summary, gate);
     }
 
     public void recordAs(UUID actorId, String actorName, String category, String action, String entityType, Object entityId, String summary) {
+        write(actorId, actorName, category, action, entityType, entityId, summary, null);
+    }
+
+    /**
+     * The entry's gate (for the journal's gate tabs) comes from what it is
+     * about: a till, a sale, a ticket, a device, a gate — else the till's
+     * gate from the actor's token, else none (back-office activity).
+     */
+    private void write(UUID actorId, String actorName, String category, String action, String entityType, Object entityId,
+                       String summary, String fallbackGate) {
+        String id = entityId != null ? entityId.toString() : null;
         jdbc.query("""
                 WITH entry AS (
-                    INSERT INTO sales.audit_log (service, category, action, actor_user_id, actor_name, entity_type, entity_id, summary)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO sales.audit_log (service, category, action, actor_user_id, actor_name, entity_type, entity_id, summary, gate_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(
+                        CASE ?
+                            WHEN 'TERMINAL'    THEN (SELECT gate_id FROM sales.terminal WHERE id::text = ?)
+                            WHEN 'TRANSACTION' THEN (SELECT gate_id FROM sales.transaction WHERE id::text = ?)
+                            WHEN 'TICKET'      THEN (SELECT gate_id FROM sales.ticket WHERE id::text = ?)
+                            WHEN 'DEVICE'      THEN (SELECT gate_id FROM sales.device WHERE id::text = ?)
+                            WHEN 'GATE'        THEN (SELECT CASE WHEN ? ~ '^[0-9a-f-]{36}$' THEN ?::uuid END)
+                        END,
+                        (SELECT CASE WHEN ? ~ '^[0-9a-f-]{36}$' THEN ?::uuid END)))
                     RETURNING *
                 )
                 SELECT pg_notify('nguon_admin', json_build_object(
@@ -54,12 +75,13 @@ public class AuditService {
                     'data', json_build_object(
                         'id', id, 'occurredAt', occurred_at, 'service', service, 'category', category,
                         'action', action, 'actorUserId', actor_user_id, 'actorName', actor_name,
-                        'entityType', entity_type, 'entityId', entity_id, 'summary', summary)
+                        'entityType', entity_type, 'entityId', entity_id, 'summary', summary, 'gateId', gate_id)
                 )::text) FROM entry
                 """,
                 rs -> {
                 },
-                SERVICE, category, action, actorId, actorName, entityType,
-                entityId != null ? entityId.toString() : null, summary);
+                SERVICE, category, action, actorId, actorName, entityType, id, summary,
+                entityType, id, id, id, id, id, id,
+                fallbackGate == null ? "" : fallbackGate, fallbackGate);
     }
 }
