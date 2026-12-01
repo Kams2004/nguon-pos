@@ -42,12 +42,37 @@ public class PlatformInstaller implements Installer {
                     StandardCharsets.US_ASCII);
             Files.move(tmp, file.resolveSibling("ready"), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } else if (AppVersion.WINDOWS_NSIS.equals(platform)) {
+            Path script = file.resolveSibling("update.cmd");
+            Files.writeString(script, windowsScript(file.toAbsolutePath(), file.toAbsolutePath().getParent(), version), StandardCharsets.US_ASCII);
             run(List.of("schtasks", "/Create", "/F", "/TN", "NguonPOS\\Update", "/SC", "ONCE", "/ST", "23:59", "/RU", "SYSTEM", "/RL", "HIGHEST",
-                    "/TR", "\"" + file.toAbsolutePath() + "\" /S"));
+                    "/TR", "cmd.exe /c \"" + script.toAbsolutePath() + "\""));
             run(List.of("schtasks", "/Run", "/TN", "NguonPOS\\Update"));
         } else {
             throw new IOException("This system can't install updates by itself");
         }
+    }
+
+    /**
+     * What the SYSTEM task runs on Windows: close the till app, run the
+     * installer silently and wait for it — then, whatever it did, start the
+     * till's service and reopen the app (the new version, or the old one if
+     * the installer gave up: never a till left offline), and note the result
+     * for the next check ("last-result").
+     */
+    static String windowsScript(Path installer, Path updatesDir, String version) {
+        String d = updatesDir.toString();
+        return String.join("\r\n",
+                "@echo off",
+                "rem Nguon POS update to " + version + " (task NguonPOS\\Update, run as SYSTEM)",
+                "echo installing> \"" + d + "\\installing\"",
+                "taskkill /F /IM nguon-pos.exe >nul 2>&1",
+                "start \"\" /wait \"" + installer + "\" /S",
+                "set RC=%ERRORLEVEL%",
+                "sc start NguonEdge >nul 2>&1",
+                "schtasks /Run /TN \"NguonPOS\\Launch\" >nul 2>&1",
+                "echo WINDOWS " + version + " installer exit %RC% %DATE% %TIME%> \"" + d + "\\last-result\"",
+                "del \"" + d + "\\installing\" >nul 2>&1",
+                "");
     }
 
     private static void run(List<String> cmd) throws IOException {

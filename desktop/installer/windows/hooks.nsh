@@ -4,9 +4,18 @@
 ; %ProgramData%\NguonPOS and is kept on update and uninstall.
 
 !macro NSIS_HOOK_PREINSTALL
+  ; An update in progress: the watchdog (below) leaves the service alone meanwhile.
+  CreateDirectory "$COMMONAPPDATA\NguonPOS\edge\updates"
+  FileOpen $0 "$COMMONAPPDATA\NguonPOS\edge\updates\installing" w
+  FileClose $0
   ; Update: stop the running service before its files are replaced.
   IfFileExists "$INSTDIR\edge\nguon-edge.exe" 0 +2
     nsExec::Exec '"$INSTDIR\edge\nguon-edge.exe" stop'
+  ; Close the till app ourselves. Left open, a silent install (automatic
+  ; update, run by SYSTEM) may fail to close it and give up — after the
+  ; service was stopped, leaving the till offline. It is reopened at the end.
+  nsExec::Exec 'taskkill /F /IM nguon-pos.exe'
+  Sleep 1500
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -43,6 +52,16 @@
   IfSilent 0 nguon_not_silent
     nsExec::Exec 'schtasks /Run /TN "NguonPOS\Launch"'
   nguon_not_silent:
+  ; Watchdog: every 5 minutes, start the till's service if it is not running
+  ; (whatever stopped it: a failed update, a crash past its restarts…) —
+  ; except during an update (the "installing" mark, if under 20 minutes old).
+  FileOpen $0 "$INSTDIR\edge\watchdog.ps1" w
+  FileWrite $0 "$$m = '$COMMONAPPDATA\NguonPOS\edge\updates\installing'$\r$\n"
+  FileWrite $0 "if ((Test-Path $$m) -and (((Get-Date) - (Get-Item $$m).LastWriteTime).TotalMinutes -lt 20)) { exit }$\r$\n"
+  FileWrite $0 "Start-Service NguonEdge -ErrorAction SilentlyContinue$\r$\n"
+  FileClose $0
+  nsExec::Exec 'schtasks /Create /F /TN "NguonPOS\Watchdog" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /TR "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$INSTDIR\edge\watchdog.ps1\""'
+  Delete "$COMMONAPPDATA\NguonPOS\edge\updates\installing"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -51,6 +70,8 @@
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Nguon POS peers"'
   nsExec::Exec 'schtasks /Delete /TN "NguonPOS\Launch" /F'
   nsExec::Exec 'schtasks /Delete /TN "NguonPOS\Update" /F'
+  nsExec::Exec 'schtasks /Delete /TN "NguonPOS\Watchdog" /F'
+  Delete "$INSTDIR\edge\watchdog.ps1"
   SetShellVarContext all
   Delete "$DESKTOP\Nguon POS.lnk"
 !macroend
