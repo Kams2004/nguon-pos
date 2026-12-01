@@ -51,10 +51,13 @@ public class TransactionController {
     private final AuditService audit;
     private final EventHub hub;
 
+    private final com.nguonpos.sales.ticket.TicketPrints prints;
+
     public TransactionController(
             TransactionRepository transactionRepository, TransactionLineRepository lineRepository, TicketRepository ticketRepository,
-            AuditService audit, EventHub hub, EdgeFeed edgeFeed
+            AuditService audit, EventHub hub, EdgeFeed edgeFeed, com.nguonpos.sales.ticket.TicketPrints prints
     ) {
+        this.prints = prints;
         this.edgeFeed = edgeFeed;
         this.transactionRepository = transactionRepository;
         this.lineRepository = lineRepository;
@@ -106,7 +109,8 @@ public class TransactionController {
                 .findByTransactionIdIn(result.getContent().stream().map(Transaction::getId).toList()).stream()
                 .collect(Collectors.groupingBy(TransactionLine::getTransactionId,
                         Collectors.mapping(LineSummary::from, Collectors.toList())));
-        return result.map(t -> TransactionSummary.from(t, linesByTx.getOrDefault(t.getId(), List.of())));
+        Map<UUID, Integer> reprints = prints.reprintsBySale(result.getContent().stream().map(Transaction::getId).toList());
+        return result.map(t -> TransactionSummary.from(t, linesByTx.getOrDefault(t.getId(), List.of()), reprints.getOrDefault(t.getId(), 0)));
     }
 
     @PostMapping("/{id}/void")
@@ -157,14 +161,20 @@ public class TransactionController {
             UUID id, String referenceNumber, TransactionStatus status, PaymentMethod paymentMethod,
             BigDecimal totalAmount, String currency, UUID gateId, UUID terminalId, UUID cashierUserId,
             Instant createdAtClient, Instant syncedAt, UUID voidedByUserId, Instant voidedAt, String voidReason,
-            List<LineSummary> lines
+            List<LineSummary> lines,
+            /** Tickets of this sale printed again (copies beyond the first). */
+            int reprints
     ) {
         static TransactionSummary from(Transaction t, List<LineSummary> lines) {
+            return from(t, lines, 0);
+        }
+
+        static TransactionSummary from(Transaction t, List<LineSummary> lines, int reprints) {
             return new TransactionSummary(
                     t.getId(), t.getReferenceNumber(), t.getStatus(), t.getPaymentMethod(),
                     t.getTotalAmount(), t.getCurrency(), t.getGateId(), t.getTerminalId(), t.getCashierUserId(),
                     t.getCreatedAtClient(), t.getSyncedAt(), t.getVoidedByUserId(), t.getVoidedAt(), t.getVoidReason(),
-                    lines
+                    lines, reprints
             );
         }
     }

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Ban, Download, Printer, Receipt as ReceiptIcon, ShoppingBag, Wallet } from "lucide-react";
 import { useLiveRefresh, useSession } from "../../context/SessionContext";
 import { api } from "../../lib/api/client";
-import type { AdminGate, TerminalStatus, TransactionSummary } from "../../lib/api/types";
+import type { AdminGate, Reprint, TerminalStatus, TransactionSummary } from "../../lib/api/types";
 import { ALL_TRANSACTIONS_PAGE_SIZE, amountHistogram, byCashierAndGate, computeStats, hourHistogram } from "../../lib/stats";
 import { CashierGateReport, periodLabel } from "../../components/CashierGateReport";
+import { ReprintReport } from "../../components/ReprintReport";
 import { PAYMENT_LABELS, addDays, dayKey, formatDateTime, formatMoney, startOfDay } from "../../lib/format";
 import { Pagination, usePaged } from "../../components/Pagination";
 import { CardHeader, PageHeader, PageSkeleton, RefreshButton, StatCard } from "../../components/ui";
@@ -124,6 +125,32 @@ export default function Reports() {
   const hours = useMemo(() => hourHistogram(rows), [rows, lang]);
   const amounts = useMemo(() => amountHistogram(rows), [rows]);
   const cashierGates = useMemo(() => byCashierAndGate(rows), [rows]);
+
+  // Tickets printed again over the period (and the same filters).
+  const [allReprints, setAllReprints] = useState<Reprint[]>([]);
+  const loadReprints = useCallback(() => {
+    if (!session) return;
+    api
+      .reprints(session.token, start.toISOString(), end.toISOString())
+      .then(setAllReprints)
+      .catch(() => setAllReprints([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, start.getTime(), end.getTime()]);
+  useEffect(loadReprints, [loadReprints]);
+  useLiveRefresh(["TICKET_REPRINTED"], loadReprints);
+  const reprints = useMemo(
+    () => allReprints.filter((r) => (!gateId || r.gateId === gateId) && (!cashierUserId || r.userId === cashierUserId)),
+    [allReprints, gateId, cashierUserId],
+  );
+  const reprintsAt = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of reprints) m.set(`${r.userId}|${r.gateId}`, (m.get(`${r.userId}|${r.gateId}`) ?? 0) + 1);
+    return m;
+  }, [reprints]);
+  // Opened from the bell or an alert: straight to the list.
+  useEffect(() => {
+    if (window.location.hash === "#reprints") document.getElementById("reprints")?.scrollIntoView({ behavior: "smooth" });
+  }, [transactions]);
   const paged = usePaged(rows, 25, `${start.getTime()}|${end.getTime()}|${gateId}|${cashierUserId}|${ticketTypeId}`);
 
   if (!session) return null;
@@ -156,6 +183,7 @@ export default function Reports() {
         t("reports.cashierGates.voidedAmount"),
         t("reports.cashierGates.firstSale"),
         t("reports.cashierGates.lastSale"),
+        t("reports.reprints.short"),
       ],
       cashierGates.flatMap((c) =>
         c.gates.map((g) => [
@@ -168,9 +196,35 @@ export default function Reports() {
           g.voidedAmount,
           formatDateTime(g.first),
           formatDateTime(g.last),
+          reprintsAt.get(`${c.cashierUserId}|${g.gateId}`) ?? 0,
         ]),
       ),
       t("reports.cashierGates.csvFile", { date: dayKey(start) }),
+    );
+
+  const exportReprintsCsv = () =>
+    downloadCsv(
+      [
+        t("reports.col.date"),
+        t("reports.reprints.ticket"),
+        t("reports.col.reference"),
+        t("reports.col.cashier"),
+        t("reports.col.gate"),
+        t("reports.sessions.till"),
+        t("reports.reprints.copy"),
+        t("reports.reprints.reason"),
+      ],
+      reprints.map((r) => [
+        formatDateTime(r.printedAt),
+        r.ticketNumber ?? "",
+        r.reference ?? "",
+        r.userName ?? "",
+        gateName(r.gateId),
+        r.deviceLabel ?? "",
+        r.printNo,
+        r.reason ?? "",
+      ]),
+      t("reports.reprints.csvFile", { date: dayKey(start) }),
     );
 
   const exportCsv = () => {
@@ -243,6 +297,7 @@ export default function Reports() {
           { label: t("reports.kpi.sales"), value: stats.count.toLocaleString(locale()) },
           { label: t("reports.kpi.average"), value: formatMoney(stats.average) },
           { label: t("reports.kpi.voids"), value: `${stats.voidedCount} (${formatMoney(stats.voidedAmount)})` },
+          { label: t("reports.reprints.kpi"), value: reprints.length.toLocaleString(locale()) },
         ]}
         byDay={stats.byDay}
         sections={[
@@ -263,6 +318,7 @@ export default function Reports() {
           amount: c.amount,
           voided: c.voided,
           gates: c.gates.map((g) => ({
+            reprints: reprintsAt.get(`${c.cashierUserId}|${g.gateId}`) ?? 0,
             gate: gateName(g.gateId),
             sales: g.sales,
             tickets: g.tickets,
@@ -389,6 +445,14 @@ export default function Reports() {
             value={stats.voidedCount.toLocaleString(locale())}
             hint={stats.voidedCount > 0 ? formatMoney(stats.voidedAmount) : undefined}
           />
+          <a href="#reprints" className="contents">
+            <StatCard
+              icon={Printer}
+              tone={reprints.length > 0 ? "gold" : "blue"}
+              label={t("reports.reprints.kpi")}
+              value={reprints.length.toLocaleString(locale())}
+            />
+          </a>
         </div>
 
         {stats.byDay.length > 1 && (
@@ -463,7 +527,10 @@ export default function Reports() {
           gateName={gateName}
           oneDay={kind === "daily"}
           onExport={exportCashierGatesCsv}
+          reprintsAt={(cashier, gate) => reprintsAt.get(`${cashier}|${gate}`) ?? 0}
         />
+
+        <ReprintReport rows={reprints} gateName={gateName} onExport={exportReprintsCsv} />
 
         <div className="card overflow-hidden">
           <CardHeader title={t("reports.salesDetail", { n: rows.length })} />

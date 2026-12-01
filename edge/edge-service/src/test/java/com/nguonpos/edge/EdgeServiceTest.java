@@ -183,6 +183,47 @@ class EdgeServiceTest {
     }
 
     @Test
+    void everyPrintIsCountedAndAReprintNeedsAReasonAndIsRecordedForCentral() throws Exception {
+        String session = login("cashier1", "secret");
+        JsonNode sale = sell(session, 2);
+        String saleId = sale.get("id").asString();
+        String t1 = sale.get("tickets").get(0).get("id").asString();
+        String t2 = sale.get("tickets").get(1).get("id").asString();
+        assertThat(sale.get("tickets").get(0).get("printCount").asInt()).isZero();
+
+        // First print: no reason asked.
+        HttpResponse<String> first = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\",\"" + t2 + "\"]}");
+        assertThat(first.statusCode()).as(first.body()).isEqualTo(200);
+        assertThat(JSON.readTree(first.body()).get("reprint").asBoolean()).isFalse();
+
+        // Again: a reprint — refused without a reason, recorded with one.
+        HttpResponse<String> noReason = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\"]}");
+        assertThat(noReason.statusCode()).isEqualTo(400);
+        assertThat(noReason.body()).contains("REPRINT_REASON_REQUIRED");
+        HttpResponse<String> again = post("/local/v1/sales/" + saleId + "/prints", session,
+                "{\"ticketIds\":[\"" + t1 + "\"],\"reason\":\"Papier coincé\"}");
+        JsonNode reprint = JSON.readTree(again.body());
+        assertThat(reprint.get("reprint").asBoolean()).isTrue();
+        assertThat(reprint.get("tickets").get(0).get("printNo").asInt()).isEqualTo(2);
+
+        // A ticket of another sale is not printed through this one.
+        String other = sell(session, 1).get("tickets").get(0).get("id").asString();
+        assertThat(post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + other + "\"]}").statusCode()).isEqualTo(404);
+
+        // The counts, the list, and the signed records waiting for central.
+        JsonNode detail = JSON.readTree(send(withUi("/local/v1/sales/" + saleId).header("Authorization", "Bearer " + session).GET(), null).body());
+        assertThat(detail.get("tickets").findValues("printCount").stream().mapToInt(JsonNode::asInt).sum()).isEqualTo(3);
+        List<java.util.Map<String, Object>> prints = jdbc.queryForList(
+                "SELECT payload FROM event_log WHERE type = 'PRINT' AND json_extract(payload, '$.transactionId') = ? ORDER BY seq", saleId);
+        assertThat(prints).hasSize(2);
+        JsonNode recorded = JSON.readTree((String) prints.get(1).get("payload"));
+        assertThat(recorded.get("reprint").asBoolean()).isTrue();
+        assertThat(recorded.get("reason").asString()).isEqualTo("Papier coincé");
+        JsonNode mine = JSON.readTree(send(withUi("/local/v1/sales?mine=true").header("Authorization", "Bearer " + session).GET(), null).body());
+        for (JsonNode s : mine) if (s.get("id").asString().equals(saleId)) assertThat(s.get("reprints").asInt()).isEqualTo(1);
+    }
+
+    @Test
     void someoneWhoNeverLoggedInHereNeedsTheNetworkOnce() throws Exception {
         centralUp.set(false);
         HttpResponse<String> res = post("/local/v1/auth/login", null, "{\"username\":\"newcashier\",\"password\":\"secret\"}");

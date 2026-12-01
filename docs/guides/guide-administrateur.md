@@ -27,6 +27,7 @@ Branchez les caisses d'une même porte sur **le même routeur / Wi-Fi** : elles 
 | **Contrôle des entrées** | Tous les scans. Le filtre **Doubles entrées** montre les billets admis deux fois par deux caisses coupées l'une de l'autre. |
 | **Ventes** | Recherche d'une vente ; **annulation** (ses billets seront refusés à l'entrée sur toutes les caisses de la porte). |
 | **Journal d'activité** | Qui a fait quoi, et quand. |
+| **Rapports → Billets réimprimés** | Chaque billet réimprimé : par qui, à quelle porte et caisse, quelle copie, et le motif donné. Une alerte apparaît en direct et la **cloche** compte les réimpressions pas encore vues. Beaucoup de réimpressions chez un même caissier : à vérifier (« Caissiers par porte » a une colonne Réimpr.). |
 
 Une caisse **hors ligne** continue de vendre et de contrôler. Ses ventes arrivent dès qu'elle retrouve internet ; rien n'est à ressaisir.
 

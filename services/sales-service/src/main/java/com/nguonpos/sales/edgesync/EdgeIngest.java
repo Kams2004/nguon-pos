@@ -1,5 +1,6 @@
 package com.nguonpos.sales.edgesync;
 
+import com.nguonpos.sales.audit.AuditService;
 import com.nguonpos.sales.device.DeviceRegistry;
 import com.nguonpos.sales.device.DeviceRegistry.Device;
 import com.nguonpos.sales.live.EventHub;
@@ -47,8 +48,11 @@ public class EdgeIngest {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
 
+    private final com.nguonpos.sales.ticket.TicketPrints prints;
+
     public EdgeIngest(SyncEntryProcessor processor, DeviceRegistry registry, EdgeSessions sessions, EventHub hub, JdbcTemplate jdbc,
-                      JsonMapper json) {
+                      JsonMapper json, com.nguonpos.sales.ticket.TicketPrints prints) {
+        this.prints = prints;
         this.processor = processor;
         this.registry = registry;
         this.sessions = sessions;
@@ -102,6 +106,12 @@ public class EdgeIngest {
                 if (res.referenceNumber() != null) result.put("referenceNumber", res.referenceNumber());
                 if (res.reason() != null) result.put("reason", res.reason());
                 sales |= res.status() == SaleSyncResponse.Status.ACCEPTED;
+            } else if (type.equals("PRINT")) {
+                // Tickets printed at the till (origin): a reprint is journaled and announced.
+                Device at = originDevice.get();
+                prints.record(json.readTree(r.get("payload").asString()), at.establishmentId(), at.gateId(), at.id(), at.label(),
+                        actor, AuditService.actorName(claims));
+                result.put("status", "ACCEPTED");
             } else if (type.equals("SCAN")) {
                 ScanSyncRequest.ScanEntry entry = json.readValue(r.get("payload").asString(), ScanSyncRequest.ScanEntry.class);
                 ScanSyncResponse.EntryResult res = processor.processScanEntry(entry, r.path("hlc").asString(null), origin, pusher.gateId(),

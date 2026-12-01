@@ -87,7 +87,7 @@ public class TillService {
                 String ticketId = UUID.randomUUID().toString();
                 String number = gate.code() + "-" + shortId + "-" + li + "-" + u;
                 String qr = TicketSignatures.sign(new TicketPayload(1, ticketId, gate.code(), pl.type().id(), saleId, number, createdAt), secret);
-                tickets.add(new Ticket(ticketId, pl.type().id(), pl.type().name(), number, qr, "ISSUED"));
+                tickets.add(new Ticket(ticketId, pl.type().id(), pl.type().name(), number, qr, "ISSUED", 0));
                 ticketEntries.add(Map.of("id", ticketId, "ticketTypeId", pl.type().id(), "ticketNumber", number, "qrSignature", qr));
             }
         }
@@ -131,10 +131,12 @@ public class TillService {
         return jdbc.query("""
                 SELECT s.id, s.local_reference, s.central_reference, s.payment_method, s.total, s.currency, s.created_at,
                        (SELECT COUNT(*) FROM ticket t WHERE t.sale_id = s.id),
-                       (SELECT e.uplink_status FROM event_log e WHERE e.type = 'SALE' AND json_extract(e.payload, '$.idempotencyKey') = s.id)
+                       (SELECT e.uplink_status FROM event_log e WHERE e.type = 'SALE' AND json_extract(e.payload, '$.idempotencyKey') = s.id),
+                       (SELECT COALESCE(SUM(MAX(t.print_count - 1, 0)), 0) FROM ticket t WHERE t.sale_id = s.id)
                 FROM sale s WHERE (? IS NULL OR s.cashier_user_id = ?) ORDER BY s.created_at DESC LIMIT ?""",
                 (rs, i) -> new SaleSummary(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                        new BigDecimal(rs.getString(5)), rs.getString(6), rs.getString(7), rs.getInt(8), "ACKED".equals(rs.getString(9))),
+                        new BigDecimal(rs.getString(5)), rs.getString(6), rs.getString(7), rs.getInt(8), "ACKED".equals(rs.getString(9)),
+                        rs.getInt(10)),
                 cashierUserId, cashierUserId, Math.min(Math.max(limit, 1), 500));
     }
 
@@ -146,10 +148,11 @@ public class TillService {
                 jdbc.query("SELECT ticket_type_id, name, quantity, unit_price FROM sale_line WHERE sale_id = ? ORDER BY line_no",
                         (r, j) -> new Line(r.getString(1), r.getString(2), r.getInt(3), new BigDecimal(r.getString(4))), id),
                 jdbc.query("""
-                        SELECT t.id, t.ticket_type_id, l.name, t.ticket_number, t.qr, t.status FROM ticket t
+                        SELECT t.id, t.ticket_type_id, l.name, t.ticket_number, t.qr, t.status, t.print_count FROM ticket t
                         JOIN sale_line l ON l.sale_id = t.sale_id AND l.ticket_type_id = t.ticket_type_id
                         WHERE t.sale_id = ? ORDER BY t.ticket_number""",
-                        (r, j) -> new Ticket(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6)), id)),
+                        (r, j) -> new Ticket(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6),
+                                r.getInt(7)), id)),
                 id);
         return sales.stream().findFirst();
     }
@@ -331,15 +334,65 @@ public class TillService {
     public record Line(String ticketTypeId, String name, int quantity, BigDecimal unitPrice) {
     }
 
-    public record Ticket(String id, String ticketTypeId, String ticketTypeName, String ticketNumber, String qrContent, String status) {
+    /** printCount: how many times it was printed on paper so far (0: never). */
+    public record Ticket(String id, String ticketTypeId, String ticketTypeName, String ticketNumber, String qrContent, String status,
+                         int printCount) {
     }
 
     public record Sale(String id, String localReference, String centralReference, String cashierUserId, String paymentMethod,
                        BigDecimal total, String currency, String createdAt, List<Line> lines, List<Ticket> tickets) {
     }
 
+    /** reprints: copies printed beyond the first, all tickets of the sale together. */
     public record SaleSummary(String id, String localReference, String centralReference, String paymentMethod, BigDecimal total,
-                              String currency, String createdAt, int ticketCount, boolean synced) {
+                              String currency, String createdAt, int ticketCount, boolean synced, int reprints) {
+    }
+
+    /** One print: the tickets printed, and each one's number of copies so far (1 = the first). */
+    public record PrintResult(String printId, boolean reprint, List<Map<String, Object>> tickets) {
+    }
+
+    /**
+     * Records tickets just printed on paper. Each ticket's count goes up; a
+     * ticket printed before makes this a reprint, which needs a reason. The
+     * record is signed and sent to central like a sale, so every reprint is
+     * known there with who made it, on which till, when and why.
+     */
+    public PrintResult recordPrint(LocalUser cashier, String saleId, List<String> ticketIds, String reason) {
+        if (ticketIds == null || ticketIds.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "NO_TICKET");
+        String printId = UUID.randomUUID().toString();
+        return tx.execute(s -> {
+            List<Map<String, Object>> printed = new ArrayList<>();
+            boolean reprint = false;
+            for (String ticketId : new java.util.LinkedHashSet<>(ticketIds)) {
+                List<Map<String, Object>> rows = jdbc.queryForList(
+                        "SELECT ticket_number, print_count FROM ticket WHERE id = ? AND sale_id = ?", ticketId, saleId);
+                if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "TICKET_NOT_IN_SALE");
+                int printNo = ((Number) rows.getFirst().get("print_count")).intValue() + 1;
+                reprint |= printNo > 1;
+                jdbc.update("UPDATE ticket SET print_count = ? WHERE id = ?", printNo, ticketId);
+                printed.add(Map.of("ticketId", ticketId, "ticketNumber", rows.getFirst().get("ticket_number"), "printNo", printNo));
+            }
+            String why = reason == null ? "" : reason.strip();
+            if (reprint && why.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "REPRINT_REASON_REQUIRED");
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("printId", printId);
+            payload.put("transactionId", saleId);
+            payload.put("tickets", printed);
+            payload.put("reprint", reprint);
+            payload.put("reason", reprint ? why : null);
+            payload.put("printedAt", Instant.now().toString());
+            log.append(EventLog.PRINT, cashier.id(), json.writeValueAsString(payload));
+            if (reprint) live.publish("TICKET_REPRINTED", Map.of("saleId", saleId));
+            return new PrintResult(printId, reprint, printed);
+        });
+    }
+
+    /** Another till of the gate printed these tickets: its counts, so a reprint here is known as one. */
+    public void applyPeerPrint(tools.jackson.databind.JsonNode p) {
+        for (tools.jackson.databind.JsonNode t : p.path("tickets")) {
+            jdbc.update("UPDATE ticket SET print_count = MAX(print_count, ?) WHERE id = ?", t.path("printNo").asInt(0), t.path("ticketId").asString(""));
+        }
     }
 
     /** decision: ACCEPTED | ALREADY_REDEEMED | VOIDED | INVALID_SIGNATURE | WRONG_GATE | NOT_RECOGNIZED */

@@ -10,6 +10,8 @@ export type IssuedTicket = {
   ticketTypeId: string;
   ticketNumber: string;
   qrContent: string;
+  /** Times printed on paper so far (0 or absent: never). */
+  printCount?: number;
 };
 
 export type SaleResult = {

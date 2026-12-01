@@ -33,7 +33,10 @@ Imprimante bloquée, plus de papier, billet perdu par le client :
 1. Onglet **Mes ventes** (en haut).
 2. **Aujourd'hui** ou **Toutes** ; cherchez la référence si besoin.
 3. **Réimprimer** sur la vente, puis le bouton d'impression voulu.
-4. **Retour à mes ventes** pour revenir à la liste.
+4. Choisissez **pourquoi** (imprimante en panne, billet abîmé, billet perdu, autre).
+5. **Retour à mes ventes** pour revenir à la liste.
+
+> Toute réimpression est enregistrée à votre nom, marquée « RÉIMPRESSION · copie n° … » sur le billet, et signalée à l'administration. Ne réimprimez **jamais** un billet à la place d'une nouvelle vente : un nouveau client = une nouvelle vente.
 
 ## 4. Contrôler les entrées (scanner)
 
@@ -59,6 +62,7 @@ Onglet **Scanner**, puis présentez le QR code du billet au lecteur.
 
 1. Si possible, attendez que le chiffre jaune du bouton de synchronisation disparaisse (toutes les ventes envoyées).
 2. Cliquez sur l'icône **Se déconnecter** (tout à droite).
+   Sans action pendant **10 minutes**, la caisse vous déconnecte d'elle-même, et un ordinateur rallumé demande toujours de se reconnecter.
 3. Laissez l'ordinateur allumé et connecté si votre coordinateur le demande.
 
 ## 7. En cas de problème

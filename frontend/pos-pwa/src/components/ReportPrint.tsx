@@ -21,7 +21,7 @@ export type ReportPrintProps = {
     tickets: number;
     amount: number;
     voided: number;
-    gates: { gate: string; sales: number; tickets: number; amount: number; voided: number; period: string }[];
+    gates: { gate: string; sales: number; tickets: number; amount: number; voided: number; reprints: number; period: string }[];
   }[];
   detail: {
     reference: string;
@@ -114,20 +114,30 @@ export function ReportPrint(p: ReportPrintProps) {
               t("reports.col.tickets"),
               t("reports.col.amount"),
               t("reports.kpi.voids"),
+              t("reports.reprints.short"),
               t("reports.cashierGates.period"),
             ]}
             rows={p.cashierGates.flatMap((c) => [
-              [c.cashier.toUpperCase(), String(c.sales), String(c.tickets), formatMoney(c.amount), c.voided ? String(c.voided) : "—", ""],
+              [
+                c.cashier.toUpperCase(),
+                String(c.sales),
+                String(c.tickets),
+                formatMoney(c.amount),
+                c.voided ? String(c.voided) : "—",
+                String(c.gates.reduce((n, g) => n + g.reprints, 0) || "—"),
+                "",
+              ],
               ...c.gates.map((g) => [
                 `   ${g.gate}`,
                 String(g.sales),
                 String(g.tickets),
                 formatMoney(g.amount),
                 g.voided ? String(g.voided) : "—",
+                g.reprints ? String(g.reprints) : "—",
                 g.period,
               ]),
             ])}
-            alignRight={[1, 2, 3, 4]}
+            alignRight={[1, 2, 3, 4, 5]}
           />
         </Section>
       )}

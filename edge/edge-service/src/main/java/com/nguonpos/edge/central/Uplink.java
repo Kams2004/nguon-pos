@@ -153,7 +153,7 @@ public class Uplink {
     }
 
     public int pendingCount() {
-        return log.pendingCount(EventLog.SALE) + log.pendingCount(EventLog.SCAN);
+        return log.pendingCount(EventLog.SALE) + log.pendingCount(EventLog.SCAN) + log.pendingCount(EventLog.PRINT);
     }
 
     public boolean reachable() {

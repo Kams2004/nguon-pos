@@ -204,6 +204,54 @@ class EdgeSyncIntegrationTest {
     }
 
     @Test
+    void aReprintedTicketIsJournaledAnnouncedListedAndCountedOnItsSale() throws Exception {
+        Till t = enroll("Caisse réimpression");
+        Channel ch = t.connect();
+        UUID sale = UUID.randomUUID();
+        UUID ticket = UUID.randomUUID();
+        ch.send(push(t, 1, "SALE", saleEntry(sale, ticket)));
+        assertThat(ch.next("ACK").get("results").get(0).get("status").asString()).isEqualTo("ACCEPTED");
+
+        String number = "GATE-T-" + sale.toString().substring(0, 8) + "-0-0";
+        String first = """
+                {"printId":"%s","transactionId":"%s","tickets":[{"ticketId":"%s","ticketNumber":"%s","printNo":1}],
+                 "reprint":false,"reason":null,"printedAt":"%s"}""".formatted(UUID.randomUUID(), sale, ticket, number, Instant.now()).replace("\n", "");
+        ch.send(push(t, 2, "PRINT", first));
+        assertThat(ch.next("ACK").get("results").get(0).get("status").asString()).isEqualTo("ACCEPTED");
+        String again = """
+                {"printId":"%s","transactionId":"%s","tickets":[{"ticketId":"%s","ticketNumber":"%s","printNo":2}],
+                 "reprint":true,"reason":"Papier coincé","printedAt":"%s"}""".formatted(UUID.randomUUID(), sale, ticket, number, Instant.now()).replace("\n", "");
+        ch.send(push(t, 3, "PRINT", again));
+        assertThat(ch.next("ACK").get("results").get(0).get("status").asString()).isEqualTo("ACCEPTED");
+
+        // Journaled under the cashier's name, with the reason.
+        String journal = jdbc.queryForObject(
+                "SELECT summary FROM sales.audit_log WHERE action = 'TICKET_REPRINTED' AND entity_id = ? ORDER BY occurred_at DESC LIMIT 1",
+                String.class, sale.toString());
+        assertThat(journal).contains(number).contains("2e impression").contains("Papier coincé");
+
+        // Listed for the reports (the first print is not a reprint)…
+        HttpResponse<String> list = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/reprints"))
+                .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(list.statusCode()).as(list.body()).isEqualTo(200);
+        int mine = 0;
+        for (JsonNode r : JSON.readTree(list.body())) {
+            if (r.get("transactionId").asString().equals(sale.toString())) {
+                mine++;
+                assertThat(r.get("printNo").asInt()).isEqualTo(2);
+                assertThat(r.get("deviceLabel").asString()).isEqualTo("Caisse réimpression");
+                assertThat(r.get("reference").asString()).startsWith("NG-");
+            }
+        }
+        assertThat(mine).isEqualTo(1);
+
+        // …and counted on the sale.
+        HttpResponse<String> sales = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/transactions?terminalId=" + t.id))
+                .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(JSON.readTree(sales.body()).get("content").get(0).get("reprints").asInt()).isEqualTo(1);
+    }
+
+    @Test
     void whoWorkedOnWhichTillAndFromWhenToWhenIsKept() throws Exception {
         Till t = enroll("Caisse historique");
         Channel ch = t.connect();

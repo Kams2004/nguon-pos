@@ -186,7 +186,17 @@ export default function Sales() {
                 )}
                 {transactions.map((tx) => (
                   <tr key={tx.id} className="border-b border-border/60 last:border-0 hover:bg-muted/30">
-                    <td className="td font-mono text-xs font-semibold">#{tx.referenceNumber}</td>
+                    <td className="td font-mono text-xs font-semibold">
+                      #{tx.referenceNumber}
+                      {(tx.reprints ?? 0) > 0 && (
+                        <span
+                          className="ml-2 rounded-md bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-800 ring-1 ring-amber-200"
+                          title={t("reports.reprints.onSale", { count: tx.reprints ?? 0 })}
+                        >
+                          {t("reports.reprints.badge", { n: tx.reprints ?? 0 })}
+                        </span>
+                      )}
+                    </td>
                     <td className="td text-muted-foreground">{formatDateTime(tx.createdAtClient)}</td>
                     <td className="td">{gateName(tx.gateId)}</td>
                     <td className="td">{userName(tx.cashierUserId)}</td>

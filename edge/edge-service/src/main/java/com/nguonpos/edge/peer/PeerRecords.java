@@ -149,6 +149,7 @@ public class PeerRecords {
         switch (type) {
             case EventLog.SALE -> till.applyPeerSale(actor, p);
             case EventLog.SCAN -> till.applyPeerScan(origin, hlc, actor, p);
+            case EventLog.PRINT -> till.applyPeerPrint(p);
             default -> {
                 // newer record types: kept and forwarded, applied once this version knows them
             }

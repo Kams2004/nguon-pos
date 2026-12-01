@@ -146,6 +146,16 @@ public class LocalAuth {
      * login. Central's bcrypt hash is the verifier. Accounts removed, disabled
      * or moved to another gate disappear, with their open sessions.
      */
+    /**
+     * The till's server just started (the computer was switched on, or the
+     * till updated): nobody stays signed in from before — the next person
+     * logs in themselves.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void endSessionsFromBeforeStart() {
+        jdbc.update("DELETE FROM local_session");
+    }
+
     public void replaceUsers(JsonNode users, String gateId) {
         tx.executeWithoutResult(s -> {
             List<String> keep = new java.util.ArrayList<>();

@@ -28,6 +28,8 @@ export type ReceiptProps = {
   received?: number | null; // cash only
   /** Entries whose QR codes go on this receipt rather than on separate tickets. */
   entries?: ReceiptEntry[];
+  /** Printed again (it carries entries): its copy number, marked as a duplicate. */
+  copyNo?: number;
 };
 
 /**
@@ -57,6 +59,7 @@ export default function Receipt({
   ticketCount,
   received = null,
   entries = [],
+  copyNo,
 }: ReceiptProps) {
   const { t } = useI18n();
   const o = design.receipt;
@@ -88,6 +91,9 @@ export default function Receipt({
         o.fontSize === "s" ? "text-[10px]" : "text-xs"
       } rounded-lg`}
     >
+      {copyNo !== undefined && copyNo > 1 && (
+        <p className="mb-2 border-y-2 border-dashed border-black py-1 text-center font-bold uppercase">{t("gate.reprint.duplicate", { n: copyNo })}</p>
+      )}
       <div className="mb-3 space-y-1 text-center">
         {o.showLogo && logoUrl && <img src={logoUrl} alt="" className="mx-auto h-10 object-contain" />}
         {o.showName && <p className="text-sm font-bold">{establishmentName}</p>}

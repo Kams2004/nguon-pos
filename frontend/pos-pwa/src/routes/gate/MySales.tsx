@@ -176,6 +176,13 @@ export default function MySales() {
                     {s.reference ?? `LOC-${s.id.slice(0, 8)}`}
                   </span>
                   <span className="w-24 text-sm text-muted-foreground">{t("gate.mySales.tickets", { count: s.tickets })}</span>
+                  <span className="w-28">
+                    {(s.reprints ?? 0) > 0 && (
+                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200">
+                        {t("gate.mySales.reprinted", { n: s.reprints ?? 0 })}
+                      </span>
+                    )}
+                  </span>
                   <span className="w-28 text-right font-display font-bold tabular-nums text-foreground">{formatMoney(s.total)}</span>
                   <span className="w-6" title={s.synced ? t("gate.done.synced") : t("gate.done.waitingToSend")}>
                     {s.synced ? (

@@ -15,6 +15,8 @@ export type TicketCardProps = {
   qrImage: string | undefined;
   index: number;
   total: number;
+  /** Printed again: its copy number (2 = first reprint), marked on the paper. */
+  copyNo?: number;
 };
 
 const QR_SIZES = { s: "h-32 w-32", m: "h-40 w-40", l: "h-48 w-48" } as const;
@@ -45,6 +47,7 @@ export default function TicketCard({
   qrImage,
   index,
   total,
+  copyNo,
 }: TicketCardProps) {
   const { t } = useI18n();
   const o = design.ticket;
@@ -70,6 +73,12 @@ export default function TicketCard({
       style={o.frame === "none" ? { borderColor: o.accent } : frameStyle}
     >
       <div className="relative overflow-hidden rounded-[1.1rem] bg-white print:rounded-none print:border print:border-black">
+        {copyNo !== undefined && copyNo > 1 && (
+          // A reprint says so on the paper: the gate can tell a copy from the original.
+          <p className="border-b-2 border-dashed border-black bg-white py-1.5 text-center font-mono text-[12px] font-extrabold uppercase tracking-wider text-black">
+            {t("gate.reprint.mark", { n: copyNo })}
+          </p>
+        )}
         {total > 1 && (
           <span
             // On paper: black on white with a border. The !s beat the inline accent colour, which a

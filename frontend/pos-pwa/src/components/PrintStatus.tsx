@@ -50,7 +50,7 @@ export function PrintStatus({
   if (o.kind === "error") {
     const name = o.printer ?? "";
     const code = o.code.split(":")[0];
-    const known = ["NO_PRINTER", "PRINTER_NOT_FOUND", "PRINTER_DISABLED", "PRINT_TIMEOUT", "WEBVIEW2_TOO_OLD"] as const;
+    const known = ["NO_PRINTER", "PRINTER_NOT_FOUND", "PRINTER_DISABLED", "PRINT_TIMEOUT", "WEBVIEW2_TOO_OLD", "REPRINT_NOT_RECORDED"] as const;
     const match = known.find((k) => k === code);
     return (
       <div role="alert" className="space-y-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-destructive ring-1 ring-red-200">

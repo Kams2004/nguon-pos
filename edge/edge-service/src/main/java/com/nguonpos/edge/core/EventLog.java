@@ -19,6 +19,8 @@ public class EventLog {
 
     public static final String SALE = "SALE";
     public static final String SCAN = "SCAN";
+    /** Tickets printed on paper — first print or reprint, by whom, and why for a reprint. */
+    public static final String PRINT = "PRINT";
 
     private final JdbcTemplate jdbc;
     private final Meta meta;

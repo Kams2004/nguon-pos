@@ -3,7 +3,6 @@ import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import {
   BadgeCheck,
   BarChart3,
-  Bell,
   CalendarDays,
   DoorOpen,
   Images,
@@ -24,6 +23,7 @@ import {
 } from "lucide-react";
 import { useSession } from "../../context/SessionContext";
 import { Avatar, BrandLockup, LiveBadge } from "../../components/ui";
+import { ReprintBell, ReprintToasts, useReprintAlerts } from "../../components/ReprintAlerts";
 import { SubscriptionAlert } from "../../components/SubscriptionAlert";
 import { ROLE_LABELS } from "../../lib/format";
 import { useI18n, type MessageKey } from "../../i18n";
@@ -48,6 +48,7 @@ const NAV_ITEMS: { to: string; label: MessageKey; icon: LucideIcon; superAdminOn
 
 export default function AdminLayout() {
   const { session, logout } = useSession();
+  const reprintAlerts = useReprintAlerts();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { t } = useI18n();
@@ -144,13 +145,7 @@ export default function AdminLayout() {
                 <p className="text-[10px] text-muted-foreground">{t("shell.brand.place")}</p>
               </div>
             </div>
-            <Link
-              to="/admin/logs"
-              className="relative rounded-full p-2 text-muted-foreground hover:bg-muted"
-              aria-label={t("shell.nav.logs")}
-            >
-              <Bell className="h-5 w-5" />
-            </Link>
+            <ReprintBell unseen={reprintAlerts.unseen} onOpen={reprintAlerts.markSeen} />
             <div className="flex items-center gap-2.5">
               <Avatar name={session.fullName} />
               <div className="hidden leading-tight sm:block">
@@ -163,6 +158,7 @@ export default function AdminLayout() {
         <main className="mx-auto flex w-full max-w-[1920px] flex-1 flex-col gap-6 p-4 sm:p-6 xl:px-8">
           <SubscriptionAlert />
           <Outlet />
+          <ReprintToasts alerts={reprintAlerts.alerts} onDismiss={reprintAlerts.dismiss} onOpen={reprintAlerts.markSeen} />
         </main>
       </div>
     </div>

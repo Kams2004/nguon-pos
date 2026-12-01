@@ -108,6 +108,8 @@ export type EdgeTicket = {
   ticketNumber: string;
   qrContent: string;
   status: string;
+  /** Times printed on paper so far. */
+  printCount?: number;
 };
 
 export type EdgeSale = {
@@ -131,6 +133,8 @@ export type EdgeSaleSummary = {
   createdAt: string;
   ticketCount: number;
   synced: boolean;
+  /** Copies printed beyond the first. */
+  reprints?: number;
 };
 
 export type EdgeScanResult = {
@@ -166,6 +170,12 @@ export const edge = {
   recentSales: (session: string, limit = 200, mine = false) =>
     call<EdgeSaleSummary[]>(`/sales?limit=${limit}${mine ? "&mine=true" : ""}`, { session }),
   sale: (session: string, id: string) => call<EdgeSale>(`/sales/${encodeURIComponent(id)}`, { session }),
+  /** Tickets of a sale just printed on paper; a reprint needs a reason. */
+  recordPrint: (session: string, saleId: string, ticketIds: string[], reason: string | null) =>
+    call<{ printId: string; reprint: boolean; tickets: { ticketId: string; ticketNumber: string; printNo: number }[] }>(
+      `/sales/${encodeURIComponent(saleId)}/prints`,
+      { method: "POST", session, body: JSON.stringify({ ticketIds, reason }) },
+    ),
   scan: (session: string, qrContent: string) =>
     call<EdgeScanResult>("/scans", { method: "POST", session, body: JSON.stringify({ qrContent }) }),
   printer: (session: string) => call<PrinterSettings>("/settings/printer", { session }),

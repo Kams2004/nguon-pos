@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { GateChoice } from "../lib/api/types";
 import { api } from "../lib/api/client";
-import { clearSession, getOrCreateTerminalId, loadSession, saveSession, type GateSession, type Session } from "../lib/offline/session";
+import { clearSession, getOrCreateTerminalId, saveSession, type GateSession, type Session } from "../lib/offline/session";
 import { runSync } from "../lib/offline/sync";
 import { countPendingOutbox } from "../lib/offline/db";
 import { openLiveStream, type LiveEvent } from "../lib/live";
 import { isEdgeMode } from "../lib/platform";
+import { forgetSaleDrafts } from "../lib/till/saleDrafts";
+import { flushBrowserPrints } from "../lib/till/browserPrints";
+import { loadActiveSession, markActivity, useIdleLogout } from "../lib/till/idle";
 import { EDGE_SESSION_EXPIRED, edge } from "../lib/till/edgeClient";
 
 type Listener = (e: LiveEvent) => void;
@@ -55,7 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
 /** The PWA: the browser keeps the outbox and syncs with central itself. */
 function BrowserSessionProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [session, setSession] = useState<Session | null>(() => loadActiveSession());
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
   const [liveConnected, setLiveConnected] = useState(false);
@@ -71,6 +74,7 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
     // an outbox to sync — they don't operate a gate terminal.
     if (!session || !session.bootstrap || !navigator.onLine) return;
     await runSync(session as GateSession, terminalId);
+    await flushBrowserPrints(session.token); // print records still waiting to reach central
     refreshPendingCount();
   }, [session, terminalId, refreshPendingCount]);
 
@@ -176,6 +180,8 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
         assignedGateId: gateId,
         bootstrap,
       };
+      forgetSaleDrafts();
+      markActivity();
       saveSession(newSession);
       setSession(newSession);
       return newSession;
@@ -192,6 +198,7 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    forgetSaleDrafts(); // whoever logs in next starts on a new sale
     const current = sessionRef.current;
     if (current && navigator.onLine) {
       // Best-effort: shows the till as "no one logged in" right away and
@@ -202,6 +209,9 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
     clearSession();
     setSession(null);
   }, [terminalId]);
+
+  // A till left untouched for 10 minutes logs out by itself.
+  useIdleLogout(Boolean(session?.assignedGateId), logout);
 
   return (
     <SessionContext.Provider
@@ -229,7 +239,7 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
  * with central on its own. This only mirrors its state for the screens.
  */
 function EdgeSessionProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [session, setSession] = useState<Session | null>(() => loadActiveSession());
   const [isOnline, setIsOnline] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [liveConnected, setLiveConnected] = useState(false);
@@ -311,6 +321,8 @@ function EdgeSessionProvider({ children }: { children: ReactNode }) {
         // The signing secret stays inside the local server.
         bootstrap: { ...bootstrap, gate: { ...bootstrap.gate, signingSecret: "" } },
       };
+      forgetSaleDrafts();
+      markActivity();
       saveSession(newSession);
       setSession(newSession);
       refreshPendingCount();
@@ -320,6 +332,7 @@ function EdgeSessionProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    forgetSaleDrafts(); // whoever logs in next starts on a new sale
     const current = sessionRef.current;
     if (current) edge.logout(current.token).catch(() => {});
     clearSession();
@@ -342,6 +355,9 @@ function EdgeSessionProvider({ children }: { children: ReactNode }) {
       listeners.current.delete(listener);
     };
   }, []);
+
+  // A till left untouched for 10 minutes logs out by itself.
+  useIdleLogout(Boolean(session?.assignedGateId), logout);
 
   return (
     <SessionContext.Provider

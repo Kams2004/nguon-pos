@@ -118,6 +118,26 @@ export type TransactionSummary = {
   voidReason: string | null;
   /** What was sold: ticket type, quantity, unit price. */
   lines: { ticketTypeId: string; quantity: number; unitPrice: number }[];
+  /** Tickets of this sale printed again (copies beyond the first). Absent from an older server. */
+  reprints?: number;
+};
+
+/** A ticket printed again at a till: who, where, when, why. */
+export type Reprint = {
+  printId: string;
+  ticketId: string;
+  ticketNumber: string | null;
+  transactionId: string;
+  reference: string | null;
+  gateId: string;
+  terminalId: string;
+  deviceLabel: string | null;
+  userId: string;
+  userName: string | null;
+  /** 2 = the first reprint. */
+  printNo: number;
+  reason: string | null;
+  printedAt: string;
 };
 
 export type PrintMode = "STANDARD" | "INDIVIDUAL" | "INHERIT_ESTABLISHMENT";

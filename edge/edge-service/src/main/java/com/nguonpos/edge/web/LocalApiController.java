@@ -184,6 +184,20 @@ public class LocalApiController {
         return till.sale(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
+    /** Tickets of this sale just printed on paper; a reprint needs a reason (it is reported to the back office). */
+    @PostMapping("/sales/{id}/prints")
+    public TillService.PrintResult printed(@RequestAttribute(LocalAccessFilter.USER) LocalUser user, @PathVariable String id,
+                                           @Valid @RequestBody PrintRequest req) {
+        TillService.PrintResult result = till.recordPrint(user, id, req.ticketIds(), req.reason());
+        channel.nudge();
+        peers.announce();
+        return result;
+    }
+
+    public record PrintRequest(@jakarta.validation.constraints.Size(max = 500) List<String> ticketIds,
+                               @jakarta.validation.constraints.Size(max = 300) String reason) {
+    }
+
     @PostMapping("/scans")
     public TillService.ScanResult scan(@RequestAttribute(LocalAccessFilter.USER) LocalUser user, @Valid @RequestBody ScanRequest req) {
         TillService.ScanResult result = till.scan(user, req.qrContent());

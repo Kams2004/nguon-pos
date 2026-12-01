@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { desktopApp, printPage, printWithDialog } from "../../lib/platform";
 import { PrintStatus, type PrintState } from "../../components/PrintStatus";
 import { PrinterSettingsDialog } from "../../components/PrinterSettingsDialog";
+import { ReprintReasonDialog } from "../../components/ReprintReasonDialog";
+import { saleDrafts } from "../../lib/till/saleDrafts";
 import QRCode from "qrcode";
 import {
   ArrowLeft,
@@ -69,7 +71,8 @@ type PrintTarget = "all" | "receipt" | "tickets";
  * still waiting to be printed. Per cashier, for this app session.
  */
 type SellDraft = { cart: CartItem[]; paymentMethod: PaymentMethod; received: string; completedSale: CompletedSale | null };
-const drafts = new Map<string, SellDraft>();
+// Kept in lib/till/saleDrafts so a logout can clear it (the next person starts on a new sale).
+const drafts = saleDrafts as Map<string, SellDraft>;
 /** Finished sales already auto-printed: coming back to one never prints it again by itself. */
 const autoPrintedSales = new Set<string>();
 
@@ -576,16 +579,63 @@ export function SaleComplete({
 
   const [printState, setPrintState] = useState<PrintState>({ phase: "idle" });
   const [printerOpen, setPrinterOpen] = useState(false);
-  const print = (target: PrintTarget, viaDialog = false) => {
-    setPrintTarget(target);
-    setPrintState({ phase: "printing" });
-    // Let React apply the print:hidden classes before printing.
-    setTimeout(async () => {
+  // How many times each ticket was printed already, and the copy number to
+  // mark on paper while a reprint is printing.
+  const [printCounts, setPrintCounts] = useState<Record<string, number>>(() =>
+    Object.fromEntries(sale.tickets.map((tk) => [tk.id, tk.printCount ?? 0])),
+  );
+  const [copyMarks, setCopyMarks] = useState<Record<string, number>>({});
+  const [askReason, setAskReason] = useState<{ target: PrintTarget; viaDialog: boolean } | null>(null);
+  const lastReason = useRef<string | null>(null);
+  // The tickets whose QR code is on the paper for this print.
+  const ticketsOn = (target: PrintTarget) =>
+    target === "tickets" ? separateTickets : target === "receipt" ? sale.tickets.filter((tk) => modeOf(tk.ticketTypeId) === "STANDARD") : sale.tickets;
+
+  const print = (target: PrintTarget, viaDialog = false, reason: string | null = null) => {
+    void (async () => {
+      const onPaper = ticketsOn(target);
+      // The till's own count decides, not what this screen remembers: printed, then
+      // back from another tab, it is still a reprint.
+      const fresh = await till.saleForReprint(session, sale.transactionId).catch(() => null);
+      const counts = fresh ? Object.fromEntries(fresh.tickets.map((tk) => [tk.id, tk.printCount ?? 0])) : printCounts;
+      if (fresh) setPrintCounts(counts);
+      const again = onPaper.some((tk) => (counts[tk.id] ?? 0) > 0);
+      // A reprint: first why, then recorded (before printing — it can't happen unrecorded), then marked on paper.
+      if (again && !reason) {
+        setAskReason({ target, viaDialog });
+        return;
+      }
+      setPrintTarget(target);
+      setPrintState({ phase: "printing" });
+      if (again) {
+        try {
+          const now = await till.recordPrint(session, sale.transactionId, onPaper, reason);
+          lastReason.current = reason;
+          setPrintCounts((c) => ({ ...c, ...now }));
+          setCopyMarks(Object.fromEntries(Object.entries(now).filter(([, no]) => no > 1)));
+        } catch {
+          setPrintState({ phase: "done", outcome: { kind: "error", code: "REPRINT_NOT_RECORDED" } });
+          return;
+        }
+      }
+      // Let React apply the print:hidden classes (and the copy marks) before printing.
+      await new Promise((r) => setTimeout(r, 60));
       const outcome = viaDialog
         ? await printWithDialog()
         : await printPage(printer?.printerName, printer?.paperWidth ?? design.receipt.paperWidth);
       setPrintState({ phase: "done", outcome });
-    }, 50);
+      setCopyMarks({});
+      const printed = outcome.kind === "sent" || outcome.kind === "browser" || (outcome.kind === "dialog" && outcome.result !== "CANCELLED");
+      // A first print counts once it reached the printer (a failed one can simply be tried again).
+      if (!again && printed && onPaper.length > 0) {
+        till
+          .recordPrint(session, sale.transactionId, onPaper, null)
+          .then((now) => setPrintCounts((c) => ({ ...c, ...now })))
+          .catch(() => {
+            /* counted on the next print */
+          });
+      }
+    })();
   };
 
   // Automatic printing, as set for this till — once every QR code is drawn. Never when printing again.
@@ -615,6 +665,7 @@ export function SaleComplete({
       ticketCount={sale.tickets.length}
       received={sale.received}
       entries={receiptEntries}
+      copyNo={Math.max(0, ...sale.tickets.filter((tk) => modeOf(tk.ticketTypeId) === "STANDARD").map((tk) => copyMarks[tk.id] ?? 0))}
     />
   );
 
@@ -700,8 +751,8 @@ export function SaleComplete({
                 <PrintStatus
                   state={printState}
                   noPrinterChosen={desktopApp.available() && printer !== null && !printer.printerName}
-                  onRetry={() => print(printTarget)}
-                  onDialog={() => print(printTarget, true)}
+                  onRetry={() => print(printTarget, false, lastReason.current)}
+                  onDialog={() => print(printTarget, true, lastReason.current)}
                   onSettings={() => setPrinterOpen(true)}
                 />
               </div>
@@ -717,6 +768,17 @@ export function SaleComplete({
         </section>
 
         {printerOpen && <PrinterSettingsDialog onClose={() => setPrinterOpen(false)} />}
+        {askReason && (
+          <ReprintReasonDialog
+            count={ticketsOn(askReason.target).length}
+            onCancel={() => setAskReason(null)}
+            onConfirm={(why) => {
+              const { target, viaDialog } = askReason;
+              setAskReason(null);
+              print(target, viaDialog, why);
+            }}
+          />
+        )}
 
         {/* Printable column: the till receipt first, then one full ticket per entry, each on its own page */}
         <div className="grid gap-5 lg:grid-cols-[340px_1fr]">
@@ -805,6 +867,7 @@ export function SaleComplete({
                         qrImage={qrImages[t.id]}
                         index={i}
                         total={ns}
+                        copyNo={copyMarks[t.id]}
                       />
                     </div>
                   );

@@ -16,10 +16,45 @@ public class SyncController {
 
     private final SyncService syncService;
     private final PresenceService presence;
+    private final com.nguonpos.sales.ticket.TicketPrints prints;
+    private final tools.jackson.databind.json.JsonMapper json;
 
-    public SyncController(SyncService syncService, PresenceService presence) {
+    public SyncController(SyncService syncService, PresenceService presence, com.nguonpos.sales.ticket.TicketPrints prints,
+                          tools.jackson.databind.json.JsonMapper json) {
         this.syncService = syncService;
         this.presence = presence;
+        this.prints = prints;
+        this.json = json;
+    }
+
+    /**
+     * Tickets a browser till printed (desktop tills send theirs over their
+     * channel). Same record as a desktop till's PRINT; a reprint is journaled
+     * and announced. Idempotent on printId.
+     */
+    @PostMapping("/prints")
+    public ResponseEntity<Void> printed(@Valid @RequestBody PrintRequest request, @AuthenticationPrincipal Claims claims) {
+        requireAssignedGate(claims, request.gateId());
+        prints.record(json.valueToTree(request), UUID.fromString(claims.get("establishmentId", String.class)), request.gateId(),
+                request.terminalId(), request.deviceLabel(), UUID.fromString(claims.get("userId", String.class)),
+                com.nguonpos.sales.audit.AuditService.actorName(claims));
+        return ResponseEntity.noContent().build();
+    }
+
+    public record PrintRequest(
+            @jakarta.validation.constraints.NotNull UUID printId,
+            @jakarta.validation.constraints.NotNull UUID transactionId,
+            @jakarta.validation.constraints.NotNull UUID gateId,
+            @jakarta.validation.constraints.NotNull UUID terminalId,
+            @jakarta.validation.constraints.Size(max = 200) String deviceLabel,
+            @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 500) java.util.List<PrintedTicket> tickets,
+            boolean reprint,
+            @jakarta.validation.constraints.Size(max = 300) String reason,
+            @jakarta.validation.constraints.NotNull java.time.Instant printedAt
+    ) {
+        public record PrintedTicket(@jakarta.validation.constraints.NotNull UUID ticketId,
+                                    @jakarta.validation.constraints.Size(max = 100) String ticketNumber, int printNo) {
+        }
     }
 
     @PostMapping("/transactions")

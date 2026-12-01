@@ -23,6 +23,7 @@ export function CashierGateReport({
   gateName,
   oneDay,
   onExport,
+  reprintsAt,
 }: {
   report: CashierReport[];
   userName: (id: string) => string;
@@ -30,12 +31,23 @@ export function CashierGateReport({
   /** The period is a single day: times only. */
   oneDay: boolean;
   onExport: () => void;
+  /** Tickets this cashier printed again at that gate. */
+  reprintsAt: (cashierUserId: string, gateId: string) => number;
 }) {
   const { t } = useI18n();
   const span = (first: string, last: string) => periodLabel(first, last, oneDay);
   // Pages of cashiers (each with all their gates); back to page 1 when the report changes.
   const paged = usePaged(report, 10, report.map((c) => c.cashierUserId).join(","));
   const num = (n: number) => n.toLocaleString(locale());
+  // Reprints stand out: none is a dash, some is an amber count.
+  const reprintCell = (n: number, bold: boolean) =>
+    n > 0 ? (
+      <span className={`rounded-md bg-amber-50 px-2 py-0.5 text-xs text-amber-800 ring-1 ring-amber-200 ${bold ? "font-extrabold" : "font-bold"}`}>
+        {num(n)}
+      </span>
+    ) : (
+      <span className="text-muted-foreground">—</span>
+    );
   return (
     <div className="card overflow-hidden">
       <CardHeader
@@ -61,6 +73,7 @@ export function CashierGateReport({
                 <th className="th text-right">{t("reports.col.tickets")}</th>
                 <th className="th text-right">{t("reports.col.amount")}</th>
                 <th className="th text-right">{t("reports.kpi.voids")}</th>
+                <th className="th text-right">{t("reports.reprints.short")}</th>
                 <th className="th">{t("reports.cashierGates.period")}</th>
               </tr>
             </thead>
@@ -79,6 +92,7 @@ export function CashierGateReport({
                   <td className="td text-right font-bold">{num(c.tickets)}</td>
                   <td className="td text-right font-display font-bold text-royal">{formatMoney(c.amount)}</td>
                   <td className="td text-right text-muted-foreground">{c.voided > 0 ? num(c.voided) : "—"}</td>
+                  <td className="td text-right">{reprintCell(c.gates.reduce((n, g) => n + reprintsAt(c.cashierUserId, g.gateId), 0), true)}</td>
                   <td className="td" />
                 </tr>
                 {c.gates.map((g) => (
@@ -94,6 +108,7 @@ export function CashierGateReport({
                     <td className="td text-right text-muted-foreground">
                       {g.voided > 0 ? `${num(g.voided)} (${formatMoney(g.voidedAmount)})` : "—"}
                     </td>
+                    <td className="td text-right">{reprintCell(reprintsAt(c.cashierUserId, g.gateId), false)}</td>
                     <td className="td text-muted-foreground">
                       {span(g.first, g.last)}
                     </td>

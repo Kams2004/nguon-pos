@@ -31,6 +31,7 @@ import type {
   TransactionSummary,
   GateChoice,
   TillSession,
+  Reprint,
 } from "./types";
 import { translate, getLang } from "../../i18n";
 
@@ -109,6 +110,30 @@ export const api = {
       headers: authHeader(token),
       body: JSON.stringify({ terminalId, gateId, entries }),
     });
+  },
+
+  /** Tickets a browser till printed; a reprint is journaled and announced to the back office. */
+  recordPrint(
+    token: string,
+    data: {
+      printId: string;
+      transactionId: string;
+      gateId: string;
+      terminalId: string;
+      deviceLabel: string;
+      tickets: { ticketId: string; ticketNumber: string; printNo: number }[];
+      reprint: boolean;
+      reason: string | null;
+      printedAt: string;
+    },
+  ): Promise<void> {
+    return request(`${SALES_BASE}/sales/sync/prints`, { method: "POST", headers: authHeader(token), body: JSON.stringify(data) });
+  },
+
+  /** Reprinted tickets in [from, to), newest first (Rapports, alerts). */
+  reprints(token: string, from: string, to: string): Promise<Reprint[]> {
+    const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+    return request(`${SALES_BASE}/sales/admin/reprints?${q}`, { headers: authHeader(token) });
   },
 
   heartbeat(token: string, terminalId: string, gateId: string, localPendingCount: number, deviceLabel?: string): Promise<void> {

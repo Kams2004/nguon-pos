@@ -5,9 +5,19 @@ import { scanTicket, type ScanOutcome } from "../offline/scan";
 import type { GateSession } from "../offline/session";
 import { isEdgeMode } from "../platform";
 import { edge } from "./edgeClient";
+import { browserPrintCount, recordBrowserPrint } from "./browserPrints";
 
 /** A sale of today on this till, for the "Cette caisse aujourd'hui" panel. */
-export type TodaySale = { id: string; at: string; total: number; tickets: number; synced: boolean; reference: string | null };
+export type TodaySale = {
+  id: string;
+  at: string;
+  total: number;
+  tickets: number;
+  synced: boolean;
+  reference: string | null;
+  /** Copies printed beyond the first. */
+  reprints?: number;
+};
 
 /** Everything needed to show and print a sale again ("Mes ventes"). */
 export type ReprintableSale = {
@@ -35,6 +45,12 @@ export type TillBackend = {
   /** The signed-in cashier's sales on this till, newest first (any day). */
   mySales(session: GateSession): Promise<TodaySale[]>;
   saleForReprint(session: GateSession, id: string): Promise<ReprintableSale | null>;
+  /**
+   * Tickets of a sale just printed on paper. A reprint (a ticket printed
+   * before) needs a reason; it is reported to the back office. Returns each
+   * ticket's print count now.
+   */
+  recordPrint(session: GateSession, saleId: string, tickets: IssuedTicket[], reason: string | null): Promise<Record<string, number>>;
 };
 
 const ticketTypeName = (session: GateSession, id: string) => session.bootstrap.ticketTypes.find((t) => t.id === id)?.name ?? "—";
@@ -50,12 +66,14 @@ function toSummary(e: OutboxEntry): TodaySale {
     tickets: p.tickets.length,
     synced: e.syncStatus === "SYNCED",
     reference: e.referenceNumber ?? null,
+    reprints: p.tickets.reduce((n, t) => n + Math.max(0, browserPrintCount(t.id) - 1), 0),
   };
 }
 
 const browserTill: TillBackend = {
   createSale,
   scan: scanTicket,
+  recordPrint: recordBrowserPrint,
   async mySales(session) {
     const entries = await getAllOutboxEntries();
     return (
@@ -72,7 +90,13 @@ const browserTill: TillBackend = {
     const p = e.payload as SaleOutboxPayload;
     return {
       transactionId: e.id,
-      tickets: p.tickets.map((t) => ({ id: t.id, ticketTypeId: t.ticketTypeId, ticketNumber: t.ticketNumber, qrContent: t.qrSignature })),
+      tickets: p.tickets.map((t) => ({
+        id: t.id,
+        ticketTypeId: t.ticketTypeId,
+        ticketNumber: t.ticketNumber,
+        qrContent: t.qrSignature,
+        printCount: browserPrintCount(t.id),
+      })),
       lines: p.lines.map((l) => ({
         ticketTypeId: l.ticketTypeId,
         name: ticketTypeName(session, l.ticketTypeId),
@@ -145,13 +169,24 @@ const edgeTill: TillBackend = {
       tickets: s.ticketCount,
       synced: s.synced,
       reference: s.centralReference ?? s.localReference,
+      reprints: s.reprints ?? 0,
     }));
+  },
+  async recordPrint(session, saleId, tickets, reason) {
+    const r = await edge.recordPrint(session.token, saleId, tickets.map((t) => t.id), reason);
+    return Object.fromEntries(r.tickets.map((t) => [t.ticketId, t.printNo]));
   },
   async saleForReprint(session, id) {
     const s = await edge.sale(session.token, id);
     return {
       transactionId: s.id,
-      tickets: s.tickets.map((t) => ({ id: t.id, ticketTypeId: t.ticketTypeId, ticketNumber: t.ticketNumber, qrContent: t.qrContent })),
+      tickets: s.tickets.map((t) => ({
+        id: t.id,
+        ticketTypeId: t.ticketTypeId,
+        ticketNumber: t.ticketNumber,
+        qrContent: t.qrContent,
+        printCount: t.printCount ?? 0,
+      })),
       lines: s.lines.map((l) => ({ ticketTypeId: l.ticketTypeId, name: l.name, quantity: l.quantity, unitPrice: Number(l.unitPrice) })),
       currency: s.currency,
       paymentMethod: s.paymentMethod,
