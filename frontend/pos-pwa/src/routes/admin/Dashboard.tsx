@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { MapPin, MonitorSmartphone, Receipt as ReceiptIcon, ShoppingBag, Wallet } from "lucide-react";
+import { MapPin, MonitorSmartphone, Receipt as ReceiptIcon, ShoppingBag, Wallet, TriangleAlert } from "lucide-react";
 import { useLiveEvents, useLiveRefresh, useSession } from "../../context/SessionContext";
 import { api } from "../../lib/api/client";
-import type { AdminGate, TerminalStatus, TransactionSummary } from "../../lib/api/types";
+import type { AdminGate, TerminalStatus, TransactionSummary, Device } from "../../lib/api/types";
 import { ALL_TRANSACTIONS_PAGE_SIZE, computeStats, hourlyProgression } from "../../lib/stats";
-import { PAYMENT_LABELS, addDays, formatMoney, formatTime, hh, startOfDay } from "../../lib/format";
+import { PAYMENT_LABELS, addDays, formatMoney, formatTime, hh, startOfDay, formatDateTime } from "../../lib/format";
 import { CardHeader, Delta, PageHeader, PageSkeleton, Pill, RefreshButton, StatCard } from "../../components/ui";
 import { DonutChart, ProgressionChart, RevenueLineChart } from "../../components/charts";
 import { PAYMENT_COLORS } from "../../lib/chartColors";
@@ -27,7 +27,9 @@ export default function Dashboard() {
   const [transactions, setTransactions] = useState<TransactionSummary[] | null>(null);
   const [terminals, setTerminals] = useState<TerminalStatus[]>([]);
   const [gates, setGates] = useState<AdminGate[]>([]);
+  const [devices, setDevices] = useState<Device[]>([]);
   const [period, setPeriod] = useState<Period>("today");
+  const [showAllNotSent, setShowAllNotSent] = useState(false);
   const { ticketType } = useCatalog();
 
   const load = useCallback(async () => {
@@ -38,6 +40,10 @@ export default function Dashboard() {
         .syncStatus(session.token)
         .then(setTerminals)
         .catch(() => setTerminals([])),
+      api
+        .listDevices(session.token)
+        .then(setDevices)
+        .catch(() => setDevices([])),
       // Gate names are SUPER_ADMIN-only on the backend; a coordinator just sees codes.
       api
         .listGates(session.token)
@@ -81,8 +87,28 @@ export default function Dashboard() {
 
   const firstName = session.fullName.split(" ")[0];
   const compareLabel = period === "today" ? t("reports.dashboard.vsYesterday") : t("reports.dashboard.vsPrevious");
-  const online = terminals.filter((t) => t.online).length;
-  const pending = terminals.reduce((s, t) => s + t.localPendingCount, 0);
+  // The enrolled tills (desktop) and the browser tills connected now — not every
+  // browser session ever seen. A till that is offline, or online with sales not
+  // yet sent, means the totals above are not complete yet.
+  const presence = new Map(terminals.map((x) => [x.terminalId, x]));
+  const deviceIds = new Set(devices.map((d) => d.id));
+  const tills = [
+    ...devices
+      .filter((d) => d.status === "ACTIVE")
+      .map((d) => {
+        const p = presence.get(d.id);
+        return { id: d.id, label: d.label, gateId: d.gateId, online: p?.online ?? d.online, pending: p?.localPendingCount ?? 0, lastSeenAt: p?.lastSeenAt ?? d.lastSeenAt };
+      }),
+    ...terminals
+      .filter((x) => !deviceIds.has(x.terminalId) && x.online)
+      .map((x) => ({ id: x.terminalId, label: x.deviceLabel ?? x.terminalId.slice(0, 8), gateId: x.gateId, online: true, pending: x.localPendingCount, lastSeenAt: x.lastSeenAt })),
+  ];
+  const online = tills.filter((x) => x.online).length;
+  const pending = tills.reduce((s, x) => s + (x.online ? x.pending : 0), 0);
+  // Sales waiting first, then the tills heard from most recently (the likeliest to hold today's sales).
+  const notSent = tills
+    .filter((x) => !x.online || x.pending > 0)
+    .sort((a, b) => b.pending - a.pending || (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? ""));
   const gateName = (id: string) => gates.find((g) => g.id === id)?.name ?? id.slice(0, 8);
   const recent = transactions.slice(0, 6);
   const hourNow = new Date().getHours();
@@ -141,10 +167,47 @@ export default function Dashboard() {
           icon={MonitorSmartphone}
           tone="gold"
           label={t("reports.dashboard.tillsOnline")}
-          value={`${online} / ${terminals.length}`}
-          hint={pending > 0 ? t("reports.dashboard.pendingOps", { count: pending }) : t("reports.dashboard.allSynced")}
+          value={`${online} / ${tills.length}`}
+          hint={
+            pending > 0
+              ? t("reports.dashboard.pendingOps", { count: pending })
+              : online < tills.length
+                ? t("reports.dashboard.offlineTills", { count: tills.length - online })
+                : t("reports.dashboard.allSynced")
+          }
         />
       </div>
+
+      {notSent.length > 0 && (
+        // The figures above count what central has received. Say plainly when some may still be on a till.
+        <div className="card flex gap-3 border-l-4 border-amber-400 p-4" role="status">
+          <TriangleAlert className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-600" />
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-bold text-foreground">{t("reports.dashboard.incompleteTitle")}</p>
+            <p className="text-muted-foreground">{t("reports.dashboard.incompleteBody")}</p>
+            <ul className="mt-2 space-y-1">
+              {notSent.slice(0, showAllNotSent ? undefined : 4).map((x) => (
+                <li key={x.id} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-semibold text-foreground">{x.label}</span>
+                  <span className="text-xs text-muted-foreground">{gateName(x.gateId)}</span>
+                  <span className="text-xs">
+                    {x.online
+                      ? t("reports.dashboard.notSentYet", { count: x.pending })
+                      : x.lastSeenAt
+                        ? t("reports.dashboard.offlineSince", { time: formatDateTime(x.lastSeenAt) })
+                        : t("reports.dashboard.neverSeen")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {notSent.length > 4 && (
+              <button onClick={() => setShowAllNotSent((v) => !v)} className="mt-1 text-xs font-semibold text-secondary hover:underline">
+                {showAllNotSent ? t("common.seeLess") : t("reports.dashboard.moreTills", { count: notSent.length - 4 })}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-[1fr_440px]">
         <div className="card">
