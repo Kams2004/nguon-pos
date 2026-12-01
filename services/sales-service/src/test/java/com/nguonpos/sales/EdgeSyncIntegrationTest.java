@@ -204,6 +204,28 @@ class EdgeSyncIntegrationTest {
     }
 
     @Test
+    void aTillBackFromALongTimeOfflineSendsEverythingInOneBigBatch() throws Exception {
+        Till t = enroll("Caisse revenue en ligne");
+        Channel ch = t.connect();
+        // 60 sales made offline, pushed at once: far above the server's 8 KB default per message.
+        List<Map<String, Object>> records = new java.util.ArrayList<>();
+        String hlc = String.format("%013d-0000", System.currentTimeMillis());
+        for (int seq = 1; seq <= 60; seq++) {
+            String payload = saleEntry(UUID.randomUUID(), UUID.randomUUID());
+            String signed = String.join("\u001f", t.id.toString(), Long.toString(seq), "SALE", hlc, cashier.toString(), payload);
+            records.add(Map.of("origin", t.id.toString(), "seq", seq, "type", "SALE", "hlc", hlc, "actorUserId", cashier.toString(),
+                    "payload", payload, "sig", sign(t.keys, signed)));
+        }
+        String push = JSON.writeValueAsString(Map.of("t", "PUSH", "batchId", "big", "records", records));
+        assertThat(push.length()).isGreaterThan(30_000);
+        ch.send(push);
+        JsonNode results = ch.next("ACK").get("results");
+        assertThat(results.size()).isEqualTo(60);
+        for (JsonNode r : results) assertThat(r.get("status").asString()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.transaction WHERE terminal_id = ?", Integer.class, t.id)).isEqualTo(60);
+    }
+
+    @Test
     void aReprintedTicketIsJournaledAnnouncedListedAndCountedOnItsSale() throws Exception {
         Till t = enroll("Caisse réimpression");
         Channel ch = t.connect();

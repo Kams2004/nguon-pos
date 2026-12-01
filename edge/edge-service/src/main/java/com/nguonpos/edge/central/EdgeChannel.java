@@ -61,6 +61,8 @@ public class EdgeChannel {
 
     public static final int PROTOCOL = 1;
     static final int BATCH = 100;
+    /** Bytes of records per PUSH, at most (central accepts 4 MB per message). */
+    static final int MAX_BATCH_BYTES = 512 * 1024;
     private static final Logger log = LoggerFactory.getLogger(EdgeChannel.class);
 
     private final EdgeProperties props;
@@ -284,7 +286,12 @@ public class EdgeChannel {
             return;
         }
         List<Map<String, Object>> records = new ArrayList<>();
+        int bytes = 0;
         for (EventLog.SignedRecord r : pending) {
+            // A batch stays well under what central accepts in one message (4 MB): a long backlog goes in several.
+            int size = r.payload().length() + r.sig().length() + 200;
+            if (!records.isEmpty() && bytes + size > MAX_BATCH_BYTES) break;
+            bytes += size;
             records.add(Map.of("origin", r.origin(), "seq", r.seq(), "type", r.type(), "hlc", r.hlc(),
                     "actorUserId", r.actorUserId(), "payload", r.payload(), "sig", r.sig()));
         }
