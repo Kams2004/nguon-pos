@@ -210,6 +210,11 @@ export type Device = {
   revokedAt: string | null;
   online: boolean;
   lastSeenAt: string | null;
+  /** Where the till is with the published version, as it last reported it. */
+  updateState?: "UP_TO_DATE" | "DOWNLOADING" | "READY" | "INSTALLING" | "FAILED" | "UNSUPPORTED" | null;
+  updateTarget?: string | null;
+  updateError?: string | null;
+  updateAt?: string | null;
 };
 
 export type ReleaseFile = { platform: "linux-deb" | "windows-nsis" | string; url: string; sha256: string; size: number };

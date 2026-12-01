@@ -72,7 +72,7 @@ public class Updater {
     private Instant nextDownload = Instant.EPOCH;
 
     public Updater(EdgeProperties props, Meta meta, JsonMapper json, ReleaseSignature signature, Installer installer, Activity activity,
-                   LiveEvents live, @Value("${edge.update-quiet-minutes:15}") long quietMinutes,
+                   LiveEvents live, org.springframework.jdbc.core.JdbcTemplate jdbc, @Value("${edge.update-quiet-minutes:15}") long quietMinutes,
                    @Value("${edge.app-version:}") String versionOverride, @Value("${edge.update-platform:}") String platformOverride) {
         this.props = props;
         this.meta = meta;
@@ -82,6 +82,10 @@ public class Updater {
         this.activity = activity;
         this.live = live;
         this.quietPeriod = Duration.ofMinutes(quietMinutes);
+        this.signedIn = () -> {
+            Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM local_session WHERE expires_at > ?", Integer.class, Instant.now().toString());
+            return n == null ? 0 : n;
+        };
         this.currentVersion = versionOverride.isBlank() ? AppVersion.current() : versionOverride;
         this.platform = platformOverride.isBlank() ? AppVersion.platform() : platformOverride;
     }
@@ -168,7 +172,7 @@ public class Updater {
             set(State.FAILED, version, "Installation did not complete after " + MAX_ATTEMPTS + " attempts" + lastInstallerResult());
             return;
         }
-        if (activity.idleFor().compareTo(quietPeriod) < 0) {
+        if (!quietNow()) {
             set(State.READY, version, null);
             return;
         }
@@ -282,6 +286,23 @@ public class Updater {
         failure = why;
         if (changed) live.publish("UPDATE_STATUS", status());
     }
+
+    /** Nobody signed in for a short while: install now. */
+    static final Duration FREE_FOR = Duration.ofMinutes(2);
+
+    /**
+     * A good moment to install (the app restarts): nobody has been signed in
+     * on the till for FREE_FOR — or, someone signed in but nothing happening,
+     * for the whole quiet period. Never in the middle of someone's work.
+     */
+    boolean quietNow() {
+        Duration idle = activity.idleFor();
+        if (idle.compareTo(quietPeriod) >= 0) return true;
+        return idle.compareTo(FREE_FOR) >= 0 && signedIn.getAsInt() == 0;
+    }
+
+    /** People signed in on this till now (open local sessions). Tests replace it. */
+    java.util.function.IntSupplier signedIn = () -> 0;
 
     public Map<String, Object> status() {
         Map<String, Object> m = new LinkedHashMap<>();

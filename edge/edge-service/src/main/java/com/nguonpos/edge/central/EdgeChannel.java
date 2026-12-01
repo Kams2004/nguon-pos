@@ -153,6 +153,8 @@ public class EdgeChannel {
             status.put("pending", eventLog.pendingCount(EventLog.SALE) + eventLog.pendingCount(EventLog.SCAN));
             if (activeUserId != null) status.put("userId", activeUserId);
             status.put("update", updater.status().get("state"));
+            // The details, for the back office's "Mises à jour" (newer centrals read them).
+            status.put("updateDetail", updater.status());
             status.put("lan", discovery.lanAddresses());
             worker.execute(() -> send(status));
         }

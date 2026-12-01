@@ -6,10 +6,10 @@ import { useI18n } from "../../i18n";
 import { api, errorMessage } from "../../lib/api/client";
 import type { Device } from "../../lib/api/types";
 import { formatDateTime } from "../../lib/format";
-import { isNewerVersion } from "../../lib/platform";
 import { useCatalog } from "../../lib/useCatalog";
 import { CardHeader, Loading, PageHeader, Pill, RefreshButton } from "../../components/ui";
 import { ReleasesCard } from "./Releases";
+import { UpdateProgress } from "../../components/UpdateProgress";
 
 /**
  * Mises à jour: the version the tills run, and the technical side of every
@@ -39,7 +39,7 @@ export default function Devices() {
   useEffect(() => {
     load();
   }, [load]);
-  useLiveRefresh(["TERMINAL_STATUS", "AUDIT"], load);
+  useLiveRefresh(["TERMINAL_STATUS", "AUDIT", "UPDATE_PROGRESS"], load);
 
   if (!session) return null;
   const sorted = [...(devices ?? [])].sort((a, b) =>
@@ -84,6 +84,7 @@ export default function Devices() {
                   <th className="th">{t("settings.devices.col.gate")}</th>
                   <th className="th">{t("settings.devices.col.status")}</th>
                   <th className="th">{t("settings.devices.col.version")}</th>
+                  <th className="th">{t("settings.updates.col.update")}</th>
                   <th className="th">{t("settings.updates.col.system")}</th>
                   <th className="th">{t("settings.devices.col.cert")}</th>
                   <th className="th">{t("settings.devices.col.enrolled")}</th>
@@ -91,7 +92,6 @@ export default function Devices() {
               </thead>
               <tbody>
                 {sorted.map((d) => {
-                  const behind = d.status === "ACTIVE" && target !== null && isNewerVersion(target, d.appVersion);
                   return (
                     <tr
                       key={d.id}
@@ -115,13 +115,9 @@ export default function Devices() {
                           </Pill>
                         )}
                       </td>
-                      <td className="td tabular-nums">
-                        {d.appVersion ?? "—"}
-                        {behind && (
-                          <span className="ml-2 align-middle">
-                            <Pill tone="warning">{t("settings.updates.toUpdate", { version: target! })}</Pill>
-                          </span>
-                        )}
+                      <td className="td tabular-nums">{d.appVersion ?? "—"}</td>
+                      <td className="td">
+                        <UpdateProgress device={d} target={target} />
                       </td>
                       <td className="td text-xs text-muted-foreground">{d.os ?? "—"}</td>
                       <td className="td text-muted-foreground">{formatDateTime(d.certNotAfter)}</td>

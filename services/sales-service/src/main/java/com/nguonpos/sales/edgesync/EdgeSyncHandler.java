@@ -78,6 +78,14 @@ public class EdgeSyncHandler extends TextWebSocketHandler {
                     "results", ingest.ingest(device, frame.path("records"))));
             case "FEED_ACK" -> sessions.feedAcked(live, frame.path("cursor").asLong());
             case "STATUS" -> {
+                // Where the till is with the published version (older tills send only the state).
+                JsonNode up = frame.path("updateDetail");
+                if (up.isObject()) {
+                    registry.reportUpdate(device.id(), up.path("state").asString(null), up.path("targetVersion").asString(null),
+                            up.path("error").asString(null));
+                } else {
+                    registry.reportUpdate(device.id(), frame.path("update").asString(null), null, null);
+                }
                 String user = frame.path("userId").asString(null);
                 if (frame.path("lan").isArray()) {
                     java.util.List<String> lan = new java.util.ArrayList<>();

@@ -38,7 +38,10 @@ public class DeviceRegistry {
     private final AuditService audit;
     private final SecureRandom random = new SecureRandom();
 
-    public DeviceRegistry(JdbcTemplate jdbc, DeviceCertificateAuthority ca, AuditService audit) {
+    private final com.nguonpos.sales.live.EventHub hub;
+
+    public DeviceRegistry(JdbcTemplate jdbc, DeviceCertificateAuthority ca, AuditService audit, com.nguonpos.sales.live.EventHub hub) {
+        this.hub = hub;
         this.jdbc = jdbc;
         this.ca = ca;
         this.audit = audit;
@@ -148,7 +151,9 @@ public class DeviceRegistry {
         return jdbc.queryForList("""
                 SELECT d.id, d.gate_id AS "gateId", d.device_no AS "deviceNo", d.label, d.status, d.cert_not_after AS "certNotAfter",
                        d.enrolled_at AS "enrolledAt", d.os, d.app_version AS "appVersion", d.revoked_at AS "revokedAt",
-                       COALESCE(t.online, false) AS online, t.last_seen_at AS "lastSeenAt"
+                       COALESCE(t.online, false) AS online, t.last_seen_at AS "lastSeenAt",
+                       d.update_state AS "updateState", d.update_target AS "updateTarget", d.update_error AS "updateError",
+                       d.update_at AS "updateAt"
                 FROM sales.device d LEFT JOIN sales.terminal t ON t.id = d.id
                 WHERE d.establishment_id = ? ORDER BY d.gate_id, d.device_no""", establishmentId);
     }
@@ -177,6 +182,19 @@ public class DeviceRegistry {
         if (appVersion == null || appVersion.isBlank()) return;
         jdbc.update("UPDATE sales.device SET app_version = ?, os = COALESCE(?, os) WHERE id = ?",
                 appVersion.length() > 40 ? appVersion.substring(0, 40) : appVersion, os != null && os.length() > 100 ? os.substring(0, 100) : os, deviceId);
+    }
+
+    /** What the till says about the published version (written only when it changes). */
+    public void reportUpdate(UUID deviceId, String state, String target, String error) {
+        if (state == null || state.isBlank()) return;
+        String s = state.length() > 20 ? state.substring(0, 20) : state;
+        String t = target == null ? null : target.length() > 40 ? target.substring(0, 40) : target;
+        String e = error == null ? null : error.length() > 300 ? error.substring(0, 300) : error;
+        int changed = jdbc.update("""
+                UPDATE sales.device SET update_state = ?, update_target = ?, update_error = ?, update_at = now()
+                WHERE id = ? AND (update_state IS DISTINCT FROM ? OR update_target IS DISTINCT FROM ? OR update_error IS DISTINCT FROM ?)""",
+                s, t, e, deviceId, s, t, e);
+        if (changed > 0) hub.publish("UPDATE_PROGRESS", java.util.Map.of("deviceId", deviceId, "state", s), true);
     }
 
     /** Any device, active or not (records it signed before a revocation stay verifiable). */

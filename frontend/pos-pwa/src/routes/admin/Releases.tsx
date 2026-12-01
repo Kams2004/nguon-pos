@@ -7,6 +7,7 @@ import { api, errorMessage } from "../../lib/api/client";
 import type { Device, Release, ReleaseOverview } from "../../lib/api/types";
 import { formatDateTime } from "../../lib/format";
 import { CardHeader, Loading, Pill } from "../../components/ui";
+import { updatePhase } from "../../components/UpdateProgress";
 
 const PLATFORM_LABEL: Record<string, string> = { "linux-deb": "Ubuntu", "windows-nsis": "Windows" };
 
@@ -44,6 +45,14 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
   const active = (devices ?? []).filter((d) => d.status === "ACTIVE");
   const onVersion = (v: string) => active.filter((d) => d.appVersion === v).length;
   const target = data?.targetVersion ?? null;
+  const progress = { upToDate: 0, inProgress: 0, failed: 0, offline: 0 };
+  for (const d of active) {
+    const p = updatePhase(d, target);
+    if (p === "upToDate") progress.upToDate++;
+    else if (p === "offline") progress.offline++;
+    else if (p === "failed" || p === "unsupported") progress.failed++;
+    else progress.inProgress++;
+  }
 
   const choose = async (version: string | null) => {
     const ok = await confirm(
@@ -127,6 +136,23 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
         }
       />
       <p className="max-w-[75ch] px-5 pb-4 text-sm text-muted-foreground">{t("settings.releases.intro")}</p>
+      {target && active.length > 0 && (
+        // Where the tills are with the deployed version, so "0 sur 7" never stays a mystery.
+        <div className="mx-5 mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-xs">
+          <span className="font-semibold text-foreground">{t("settings.releases.progressTitle", { version: target })}</span>
+          {(["upToDate", "inProgress", "failed", "offline"] as const).map((k) => {
+            const n = progress[k];
+            if (n === 0) return null;
+            const tone = k === "upToDate" ? "success" : k === "failed" ? "danger" : k === "offline" ? "neutral" : "info";
+            return (
+              <Pill key={k} tone={tone} dot={k === "inProgress"}>
+                {t(`settings.releases.progress.${k}`, { count: n })}
+              </Pill>
+            );
+          })}
+          {progress.offline > 0 && <span className="text-muted-foreground">{t("settings.releases.offlineHint")}</span>}
+        </div>
+      )}
       {error && <p className="mx-5 mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-destructive">{error}</p>}
       {data === null ? (
         !error && <Loading />

@@ -268,8 +268,10 @@ class EdgeSyncIntegrationTest {
         await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM sales.till_session WHERE terminal_id = ? AND ended_at IS NULL", Integer.class, t.id) == 1);
         ch.send("{\"t\":\"STATUS\",\"pending\":0}"); // the cashier logged out
         await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM sales.till_session WHERE terminal_id = ? AND ended_at IS NOT NULL", Integer.class, t.id) == 1);
-        ch.send("{\"t\":\"STATUS\",\"pending\":0}"); // still nobody: no new session
-        Thread.sleep(300);
+        ch.send("{\"t\":\"STATUS\",\"pending\":0,\"update\":\"READY\",\"updateDetail\":{\"state\":\"READY\",\"targetVersion\":\"0.3.11\",\"error\":null}}");
+        // still nobody: no new session — and the update state is kept for "Mises à jour"
+        await(() -> "READY".equals(jdbc.queryForObject("SELECT update_state FROM sales.device WHERE id = ?", String.class, t.id)));
+        assertThat(jdbc.queryForObject("SELECT update_target FROM sales.device WHERE id = ?", String.class, t.id)).isEqualTo("0.3.11");
 
         HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/sync-status/sessions"))
                 .header("Authorization", "Bearer " + adminToken()).GET().build(), HttpResponse.BodyHandlers.ofString());

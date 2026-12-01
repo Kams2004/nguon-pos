@@ -90,6 +90,9 @@ class UpdaterTest {
         server.stop(0);
     }
 
+    /** How long the till has been unused, in these tests. */
+    private java.time.Duration idle = java.time.Duration.ZERO;
+
     private Updater updater(String installed, long quietMinutes) throws Exception {
         var props = new EdgeProperties(dir.resolve("data"), "http://127.0.0.1:" + server.getAddress().getPort(), "file", List.of(), 0, null, null, 0, 0, List.of());
         Installer fake = new Installer() {
@@ -104,8 +107,14 @@ class UpdaterTest {
                 installs.add(version + "|" + sha256 + "|" + (content.length < 100 ? new String(content, StandardCharsets.UTF_8) : content.length + " bytes"));
             }
         };
-        return new Updater(props, meta, json, new ReleaseSignature(publicKeyFile.toString()), fake, new Activity(), new LiveEvents(json),
-                quietMinutes, installed, AppVersion.LINUX_DEB);
+        Activity activity = new Activity() {
+            @Override
+            public java.time.Duration idleFor() {
+                return idle;
+            }
+        };
+        return new Updater(props, meta, json, new ReleaseSignature(publicKeyFile.toString()), fake, activity, new LiveEvents(json),
+                null, quietMinutes, installed, AppVersion.LINUX_DEB);
     }
 
     private String sign(String version, String platform, String sha) throws Exception {
@@ -218,5 +227,26 @@ class UpdaterTest {
         receive(u, Map.of("t", "RELEASE", "frozen", true));
         assertEquals("UP_TO_DATE", u.status().get("state"));
         assertTrue(installs.isEmpty());
+    }
+
+    @Test
+    void itInstallsSoonOnceNobodyIsSignedInButNeverUnderSomeonesHands() throws Exception {
+        Updater u = updater("0.1.0", 15);
+        int[] signedIn = {1};
+        u.signedIn = () -> signedIn[0];
+        String sha = sha(served);
+        idle = java.time.Duration.ofMinutes(3);
+        receive(u, releaseFrame("0.2.0", sha, sign("0.2.0", AppVersion.LINUX_DEB, sha)));
+        assertEquals("READY", u.status().get("state")); // a cashier is signed in: wait
+        assertTrue(installs.isEmpty());
+
+        signedIn[0] = 0;
+        idle = java.time.Duration.ofSeconds(30);
+        u.tick();
+        assertTrue(installs.isEmpty()); // just signed out: a moment more
+
+        idle = java.time.Duration.ofMinutes(2).plusSeconds(1);
+        u.tick();
+        assertEquals(1, installs.size()); // nobody for two minutes: installed
     }
 }
