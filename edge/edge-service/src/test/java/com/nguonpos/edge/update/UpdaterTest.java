@@ -113,8 +113,10 @@ class UpdaterTest {
                 return idle;
             }
         };
-        return new Updater(props, meta, json, new ReleaseSignature(publicKeyFile.toString()), fake, activity, new LiveEvents(json),
+        Updater u = new Updater(props, meta, json, new ReleaseSignature(publicKeyFile.toString()), fake, activity, new LiveEvents(json),
                 null, quietMinutes, installed, AppVersion.LINUX_DEB);
+        u.executor = Runnable::run; // inline in tests: each check is done when receive()/tick() returns
+        return u;
     }
 
     private String sign(String version, String platform, String sha) throws Exception {
@@ -227,6 +229,23 @@ class UpdaterTest {
         receive(u, Map.of("t", "RELEASE", "frozen", true));
         assertEquals("UP_TO_DATE", u.status().get("state"));
         assertTrue(installs.isEmpty());
+    }
+
+    @Test
+    void aReleaseIsDownloadedOffTheCallersThreadSoTheLiveChannelKeepsGoing() throws Exception {
+        Updater u = updater("0.1.0", 15);
+        java.util.List<Runnable> handedOff = new java.util.ArrayList<>();
+        u.executor = handedOff::add; // the updater's own thread, held back here
+        String sha = sha(served);
+        long before = System.nanoTime();
+        receive(u, releaseFrame("0.2.0", sha, sign("0.2.0", AppVersion.LINUX_DEB, sha)));
+        receive(u, releaseFrame("0.2.0", sha, sign("0.2.0", AppVersion.LINUX_DEB, sha)));
+        // The channel's call returned at once, nothing downloaded on its thread, one check queued.
+        assertTrue(System.nanoTime() - before < 1_000_000_000L);
+        assertEquals(1, handedOff.size());
+        assertEquals("UP_TO_DATE", u.status().get("state"));
+        handedOff.getFirst().run();
+        assertEquals("READY", u.status().get("state")); // downloaded on the updater's thread
     }
 
     @Test

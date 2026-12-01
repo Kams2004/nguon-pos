@@ -94,6 +94,18 @@ public class Updater {
         return currentVersion;
     }
 
+    /**
+     * Downloads take minutes on venue networks: they run on the updater's own
+     * thread, never on the caller's — the live channel (sales, who is signed
+     * in) and the till's timers keep going meanwhile. Tests run it inline.
+     */
+    java.util.concurrent.Executor executor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "updater");
+        t.setDaemon(true);
+        return t;
+    });
+    private final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
+
     /** Central's RELEASE frame: the version to run, or {"frozen": true}. */
     public void onRelease(JsonNode frame) {
         if (frame.path("frozen").asBoolean(false) || !frame.hasNonNull("release")) {
@@ -102,10 +114,27 @@ public class Updater {
             meta.put(TARGET, json.writeValueAsString(frame.get("release")));
         }
         nextDownload = Instant.EPOCH;
-        tick();
+        kick();
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
+    public void scheduled() {
+        kick();
+    }
+
+    /** One check on the updater's thread (not queued twice). */
+    void kick() {
+        if (!queued.compareAndSet(false, true)) return;
+        executor.execute(() -> {
+            queued.set(false);
+            try {
+                tick();
+            } catch (RuntimeException e) {
+                log.warn("Update check failed: {}", e.getMessage());
+            }
+        });
+    }
+
     public synchronized void tick() {
         Optional<JsonNode> target = meta.get(TARGET).map(json::readTree);
         if (target.isEmpty()) {
