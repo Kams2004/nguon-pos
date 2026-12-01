@@ -237,6 +237,16 @@ export const api = {
   },
 
   /** Publish a version to the establishment's tills, or freeze them where they are (null). */
+  /** Removes a version and its installers (never the deployed one or a newer one). */
+  deleteRelease(token: string, version: string): Promise<ReleaseOverview> {
+    return request(`${SALES_BASE}/sales/admin/releases/${encodeURIComponent(version)}`, { method: "DELETE", headers: authHeader(token) });
+  },
+
+  /** Removes every version older than the deployed one. */
+  deleteOldReleases(token: string): Promise<ReleaseOverview & { deleted: number }> {
+    return request(`${SALES_BASE}/sales/admin/releases/delete-old`, { method: "POST", headers: authHeader(token) });
+  },
+
   setReleaseTarget(token: string, version: string | null): Promise<ReleaseOverview> {
     return request(`${SALES_BASE}/sales/admin/releases/target`, {
       method: "PUT",

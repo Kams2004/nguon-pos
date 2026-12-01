@@ -107,6 +107,17 @@ class EdgeSyncIntegrationTest {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("device-ca.dir", () -> caDir.toString());
+        r.add("nguon.releases-dir", () -> releasesDir.toString());
+    }
+
+    static final java.nio.file.Path releasesDir;
+
+    static {
+        try {
+            releasesDir = java.nio.file.Files.createTempDirectory("releases");
+        } catch (java.io.IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
     }
 
     @BeforeEach
@@ -282,6 +293,29 @@ class EdgeSyncIntegrationTest {
         assertThat(JSON.readTree(sales.body()).get("content").get(0).get("reprints").asInt()).isEqualTo(1);
     }
 
+    @Autowired
+    com.nguonpos.sales.sync.PresenceService presence;
+
+    @Test
+    void aTillThatGoesSilentEndsItsCashiersSessionAtItsLastContact() throws Exception {
+        Till t = enroll("Caisse éteinte");
+        Channel ch = t.connect();
+        ch.send("{\"t\":\"STATUS\",\"pending\":0,\"userId\":\"" + cashier + "\"}");
+        await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM sales.till_session WHERE terminal_id = ? AND ended_at IS NULL", Integer.class, t.id) == 1);
+        ch.ws.sendClose(1000, "").join(); // switched off
+        jdbc.update("UPDATE sales.terminal SET last_seen_at = now() - interval '2 minutes' WHERE id = ?", t.id);
+        jdbc.update("UPDATE sales.till_session SET last_seen_at = now() - interval '2 minutes' WHERE terminal_id = ?", t.id);
+        presence.sweep();
+        var s = jdbc.queryForMap("SELECT ended_at, last_seen_at FROM sales.till_session WHERE terminal_id = ?", t.id);
+        assertThat(s.get("ended_at")).isEqualTo(s.get("last_seen_at")); // ended at the last contact, not "en cours"
+
+        // Back with the same person still signed in: a new session.
+        Channel again = t.connect();
+        again.send("{\"t\":\"STATUS\",\"pending\":0,\"userId\":\"" + cashier + "\"}");
+        await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM sales.till_session WHERE terminal_id = ? AND ended_at IS NULL", Integer.class, t.id) == 1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.till_session WHERE terminal_id = ?", Integer.class, t.id)).isEqualTo(2);
+    }
+
     @Test
     void whoWorkedOnWhichTillAndFromWhenToWhenIsKept() throws Exception {
         Till t = enroll("Caisse historique");
@@ -358,6 +392,33 @@ class EdgeSyncIntegrationTest {
         assertThat(setTarget("\"1;DROP\"").statusCode()).isEqualTo(400);
         assertThat(setTarget("null").statusCode()).isEqualTo(200);
         assertThat(ch.next("RELEASE").get("frozen").asBoolean()).isTrue();
+    }
+
+    @Test
+    void oldVersionsAreDeletedWithTheirInstallersButNeverTheDeployedOneOrANewerOne() throws Exception {
+        for (String v : List.of("0.8.0", "0.9.0", "0.9.5")) {
+            jdbc.update("""
+                    INSERT INTO sales.release (version, notes, files) VALUES (?, 'n',
+                      '[{"platform":"linux-deb","url":"/releases/x","sha256":"%s","signature":"s","size":1}]')
+                    ON CONFLICT (version) DO NOTHING""".formatted("ab".repeat(32)), v);
+            java.nio.file.Files.createDirectories(releasesDir.resolve(v));
+            java.nio.file.Files.writeString(releasesDir.resolve(v).resolve("nguon-pos_" + v + "_amd64.deb"), "installer");
+        }
+        assertThat(setTarget("\"0.9.0\"").statusCode()).isEqualTo(200);
+
+        for (String v : List.of("0.9.0", "0.9.5")) { // deployed, and about to be
+            HttpResponse<String> refused = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/releases/" + v))
+                    .header("Authorization", "Bearer " + adminToken()).DELETE().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(refused.statusCode()).as(v).isEqualTo(409);
+        }
+        HttpResponse<String> pruned = http.send(HttpRequest.newBuilder(URI.create(base() + "/sales/admin/releases/delete-old"))
+                .header("Authorization", "Bearer " + adminToken()).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(pruned.statusCode()).as(pruned.body()).isEqualTo(200);
+        assertThat(JSON.readTree(pruned.body()).get("deleted").asInt()).isGreaterThanOrEqualTo(1);
+        List<String> left = jdbc.queryForList("SELECT version FROM sales.release", String.class);
+        assertThat(left).contains("0.9.0", "0.9.5").doesNotContain("0.8.0");
+        assertThat(java.nio.file.Files.exists(releasesDir.resolve("0.8.0"))).isFalse();
+        assertThat(java.nio.file.Files.exists(releasesDir.resolve("0.9.0").resolve("nguon-pos_0.9.0_amd64.deb"))).isTrue();
     }
 
     @Test

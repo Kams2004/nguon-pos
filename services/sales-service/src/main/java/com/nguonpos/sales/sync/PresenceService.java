@@ -75,8 +75,10 @@ public class PresenceService {
             audit.recordAs(userId, userName, "TERMINAL", "TERMINAL_USER_CONNECTED", "TERMINAL", t.getId(),
                     userName + " connecté(e) au guichet « " + label(t) + " »");
             startSession(t, userId, userName);
-        } else {
-            jdbc.update("UPDATE sales.till_session SET last_seen_at = now() WHERE terminal_id = ? AND ended_at IS NULL", t.getId());
+        } else if (jdbc.update("UPDATE sales.till_session SET last_seen_at = now() WHERE terminal_id = ? AND ended_at IS NULL", t.getId()) == 0) {
+            // Back after a silence with the same person still signed in: their session ended
+            // when the till went quiet; this is a new one.
+            startSession(t, userId, userName);
         }
         if (!wasOnline || userChanged || pendingChanged) publish(t);
     }
@@ -173,6 +175,8 @@ public class PresenceService {
             if (streamLost || ChronoUnit.SECONDS.between(t.getLastSeenAt(), now) > OFFLINE_AFTER_SECONDS) {
                 t.setOnline(false);
                 terminalRepository.save(t);
+                // Nobody can say who keeps working on a silent till: its session ends at the last contact.
+                endSession(t.getId(), null);
                 audit.recordAs(null, null, "TERMINAL", "TERMINAL_OFFLINE", "TERMINAL", t.getId(),
                         "Guichet « " + label(t) + " » hors-ligne (plus aucun signal)");
                 publish(t);

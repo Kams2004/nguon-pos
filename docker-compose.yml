@@ -83,6 +83,8 @@ services:
       # Device CA (issuing certificate + key) that signs the desktop tills'
       # certificates. Not in git: created with deploy/device-ca/create-ca.sh.
       - ./secrets/device-ca:/run/secrets/device-ca:ro
+      # The till installers (served by nginx): sales-service deletes the folders of versions removed in Mises à jour.
+      - ./releases:/app/releases
     depends_on:
       postgres:
         condition: service_healthy

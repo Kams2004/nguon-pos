@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, PauseCircle, Rocket } from "lucide-react";
+import { Download, PauseCircle, Rocket, Trash2 } from "lucide-react";
+import { Pagination, usePaged } from "../../components/Pagination";
 import { useLiveRefresh, useSession } from "../../context/SessionContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useI18n } from "../../i18n";
 import { api, errorMessage } from "../../lib/api/client";
 import type { Device, Release, ReleaseOverview } from "../../lib/api/types";
 import { formatDateTime } from "../../lib/format";
+import { isNewerVersion } from "../../lib/platform";
 import { CardHeader, Loading, Pill } from "../../components/ui";
 import { updatePhase } from "../../components/UpdateProgress";
 
@@ -39,6 +41,9 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
     load();
   }, [load]);
   useLiveRefresh(["AUDIT"], load);
+
+  // Newest first, a few per page.
+  const paged = usePaged(data?.releases ?? [], 5, data?.releases.length ?? 0);
 
   if (!session) return null;
 
@@ -103,14 +108,73 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
     </div>
   );
 
-  /** "Déployée", or the button that publishes this version to the tills. */
+  /** Older than the deployed version (or, frozen, than the newest): may be deleted. */
+  const newest = (data?.releases ?? []).reduce<string | null>((m, r) => (m === null || isNewerVersion(r.version, m) ? r.version : m), null);
+  const isOld = (version: string) => {
+    const ref = target ?? newest;
+    return ref !== null && version !== ref && isNewerVersion(ref, version);
+  };
+  const oldCount = (data?.releases ?? []).filter((r) => isOld(r.version)).length;
+
+  const remove = async (version: string) => {
+    const ok = await confirm({
+      title: t("settings.releases.deleteTitle", { version }),
+      message: t("settings.releases.deleteMessage"),
+      confirmLabel: t("common.delete"),
+      tone: "danger",
+    });
+    if (!ok || !session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setData(await api.deleteRelease(session.token, version));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeOld = async () => {
+    const ok = await confirm({
+      title: t("settings.releases.deleteOldTitle", { count: oldCount }),
+      message: t("settings.releases.deleteOldMessage", { version: target ?? newest ?? "" }),
+      confirmLabel: t("common.delete"),
+      tone: "danger",
+    });
+    if (!ok || !session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setData(await api.deleteOldReleases(session.token));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** "Déployée", or the button that publishes this version to the tills — and, for an old one, delete. */
   const action = (version: string) =>
     !isSuperAdmin ? null : version === target ? (
       <Pill tone="success">{t("settings.releases.current")}</Pill>
     ) : (
-      <button onClick={() => choose(version)} disabled={busy} className="btn-outline whitespace-nowrap px-3 py-1.5 text-xs">
-        <Rocket className="h-3.5 w-3.5" /> {t("settings.releases.publish")}
-      </button>
+      <div className="flex items-center justify-end gap-1.5">
+        <button onClick={() => choose(version)} disabled={busy} className="btn-outline whitespace-nowrap px-3 py-1.5 text-xs">
+          <Rocket className="h-3.5 w-3.5" /> {t("settings.releases.publish")}
+        </button>
+        {isOld(version) && (
+          <button
+            onClick={() => remove(version)}
+            disabled={busy}
+            className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-destructive"
+            title={t("settings.releases.delete")}
+            aria-label={`${t("settings.releases.delete")} ${version}`}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
     );
 
   return (
@@ -129,9 +193,21 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
                   <PauseCircle className="h-3.5 w-3.5" /> {t("settings.releases.freeze")}
                 </button>
               )}
+              {isSuperAdmin && oldCount > 0 && (
+                <button onClick={removeOld} disabled={busy} className="btn-outline px-3 py-1.5 text-xs text-destructive">
+                  <Trash2 className="h-3.5 w-3.5" /> {t("settings.releases.deleteOld", { count: oldCount })}
+                </button>
+              )}
             </div>
           ) : (
-            <Pill tone="neutral">{t("settings.releases.frozen")}</Pill>
+            <div className="flex items-center gap-2">
+              <Pill tone="neutral">{t("settings.releases.frozen")}</Pill>
+              {isSuperAdmin && oldCount > 0 && (
+                <button onClick={removeOld} disabled={busy} className="btn-outline px-3 py-1.5 text-xs text-destructive">
+                  <Trash2 className="h-3.5 w-3.5" /> {t("settings.releases.deleteOld", { count: oldCount })}
+                </button>
+              )}
+            </div>
           ))
         }
       />
@@ -162,7 +238,7 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
         <>
           {/* Phones and tablets: one card per version. */}
           <ul className="divide-y divide-border/70 border-t border-border xl:hidden">
-            {data.releases.map((r) => (
+            {paged.pageItems.map((r) => (
               <li key={r.version} className="space-y-3 px-5 py-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -192,7 +268,7 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
                 </tr>
               </thead>
               <tbody>
-                {data.releases.map((r) => (
+                {paged.pageItems.map((r) => (
                   <tr key={r.version} className="border-b border-border/60 last:border-0">
                     <td className="td w-full whitespace-normal">
                       <p className="font-semibold tabular-nums">{r.version}</p>
@@ -215,6 +291,17 @@ export function ReleasesCard({ devices }: { devices: Device[] | null }) {
             </table>
           </div>
         </>
+      )}
+      {data && (
+        <Pagination
+          page={paged.page}
+          pages={paged.pages}
+          total={paged.total}
+          size={paged.size}
+          onPage={paged.setPage}
+          onSize={paged.setSize}
+          unit={t("settings.releases.unit")}
+        />
       )}
     </div>
   );

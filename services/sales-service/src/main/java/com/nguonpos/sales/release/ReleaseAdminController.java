@@ -46,6 +46,25 @@ public class ReleaseAdminController {
         return list(claims);
     }
 
+    /** Removes one version (and its installers). Never the deployed one or a newer one. */
+    @DeleteMapping("/{version}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public Map<String, Object> delete(@AuthenticationPrincipal Claims claims,
+                                      @PathVariable @Pattern(regexp = "[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}") String version) {
+        releases.delete(establishmentOf(claims), version, claims);
+        return list(claims);
+    }
+
+    /** Removes every version older than the deployed one. */
+    @PostMapping("/delete-old")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public Map<String, Object> deleteOld(@AuthenticationPrincipal Claims claims) {
+        int n = releases.deleteOld(establishmentOf(claims), claims);
+        Map<String, Object> m = list(claims);
+        m.put("deleted", n);
+        return m;
+    }
+
     private static UUID establishmentOf(Claims claims) {
         return UUID.fromString(claims.get("establishmentId", String.class));
     }
