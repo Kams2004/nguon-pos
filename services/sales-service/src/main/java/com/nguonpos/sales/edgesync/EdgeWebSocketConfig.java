@@ -52,6 +52,11 @@ public class EdgeWebSocketConfig implements WebSocketConfigurer {
             public boolean beforeHandshake(ServerHttpRequest req, ServerHttpResponse res, WebSocketHandler h, Map<String, Object> attributes) {
                 var device = auth.resolve(name -> req.getHeaders().getFirst(name));
                 if (device.isEmpty()) {
+                    if (auth.noLongerActive(name -> req.getHeaders().getFirst(name))) {
+                        // Let it in only to tell it, with the close code it understands.
+                        attributes.put(EdgeSyncHandler.NOT_ACTIVE, Boolean.TRUE);
+                        return true;
+                    }
                     res.setStatusCode(HttpStatus.FORBIDDEN);
                     return false;
                 }

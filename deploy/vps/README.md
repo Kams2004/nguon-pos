@@ -61,3 +61,13 @@ sh deploy/vps/restore.sh backups/db/<latest>.dump --test
 In a disaster, `--replace` instead of `--test` puts a dump back as the live data (it asks you to type the database name first). Tills resend whatever they hold that the dump lacks.
 
 To reinstall MinIO on a new server: `docker load < backups/images/minio-image.tar.gz`.
+
+## Starting over with empty data
+
+`sh deploy/vps/reset-data.sh` (in `~/nguon-pos`, after `update.sh`) erases users,
+gates, sales, tickets, scans, enrolled tills and journals, and keeps the festival
+settings, ticket design and texts, ticket types, media and till versions. It asks
+you to type `EFFACER`, backs everything up first (`backups/before-reset/`), signs
+every session out, and creates the account `admin` with a temporary password shown
+once — the admin must choose his own at the first sign-in. Each till then shows its
+enrollment screen; the admin creates the gates and enrolls the tills again.

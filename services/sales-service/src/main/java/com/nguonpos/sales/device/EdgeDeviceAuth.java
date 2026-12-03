@@ -38,6 +38,23 @@ public class EdgeDeviceAuth {
         }
     }
 
+    /**
+     * A till certificate issued here whose till is no longer active: revoked,
+     * or the data was erased. That till is told so (close code 4403) — it then
+     * stops and shows its enrollment screen — instead of retrying forever.
+     */
+    public boolean noLongerActive(Function<String, String> header) {
+        if (!"SUCCESS".equals(header.apply("X-Client-Verify"))) return false;
+        String escaped = header.apply("X-Client-Cert");
+        if (escaped == null || escaped.isBlank()) return false;
+        try {
+            var cert = DeviceCertificateAuthority.parseCertificate(percentDecode(escaped));
+            return registry.issuedHere(cert) && registry.activeByCertificate(cert).isEmpty();
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /** %XX only — unlike URLDecoder, a literal '+' (common in base64) stays a '+'. */
     static String percentDecode(String s) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(s.length());

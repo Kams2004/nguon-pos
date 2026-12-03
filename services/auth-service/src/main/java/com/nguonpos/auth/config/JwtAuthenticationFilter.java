@@ -41,6 +41,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtService.parseClaims(token);
                 String role = claims.get("role", String.class);
+                // A token given only to set a new password (first sign-in): good for that and for signing out, nothing else.
+                if ("PASSWORD_CHANGE".equals(role)
+                        && !("/auth/password".equals(request.getServletPath()) || "/auth/logout".equals(request.getServletPath()))) {
+                    throw new IllegalArgumentException("password change only");
+                }
                 var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + role));
                 var auth = new UsernamePasswordAuthenticationToken(claims, null, authorities);
                 SecurityContextHolder.getContext().setAuthentication(auth);

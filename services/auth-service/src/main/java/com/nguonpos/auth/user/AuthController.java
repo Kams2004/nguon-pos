@@ -12,6 +12,10 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
@@ -36,13 +40,59 @@ public class AuthController {
                     user != null ? user.getId() : null, "Échec de connexion pour l'identifiant « " + request.username() + " »");
             throw new BadCredentialsException("Identifiants invalides");
         }
-        String token = jwtService.generateToken(user);
+        if (user.isMustChangePassword()) {
+            audit.recordAs(user.getId(), user.getFullName(), "AUTH", "LOGIN", "USER", user.getId(),
+                    user.getFullName() + " s'est connecté(e) — doit choisir un nouveau mot de passe");
+            return response(user, jwtService.generatePasswordChangeToken(user), true);
+        }
         audit.recordAs(user.getId(), user.getFullName(), "AUTH", "LOGIN", "USER", user.getId(),
                 user.getFullName() + " s'est connecté(e)");
+        return response(user, jwtService.generateToken(user), false);
+    }
+
+    private static LoginResponse response(AppUser user, String token, boolean mustChangePassword) {
         return new LoginResponse(
                 token, user.getId(), user.getUsername(), user.getFullName(),
-                user.getRole(), user.getEstablishmentId(), user.singleGateId(), user.gateIdList()
+                user.getRole(), user.getEstablishmentId(), user.singleGateId(), user.gateIdList(), mustChangePassword
         );
+    }
+
+    /**
+     * Choosing a new password. With the token of a first sign-in (role
+     * PASSWORD_CHANGE) the current password was just given; otherwise it is
+     * asked again. Answers like a sign-in, with a full token.
+     */
+    @PostMapping("/password")
+    @Transactional
+    public LoginResponse changePassword(@AuthenticationPrincipal Claims claims, @Valid @RequestBody ChangePasswordRequest request) {
+        AppUser user = userRepository.findById(UUID.fromString(claims.get("userId", String.class)))
+                .filter(AppUser::isActive)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNKNOWN_USER"));
+        boolean firstSignIn = "PASSWORD_CHANGE".equals(claims.get("role", String.class));
+        if (!firstSignIn && (request.currentPassword() == null || !passwordEncoder.matches(request.currentPassword(), user.getPasswordHash()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "WRONG_CURRENT_PASSWORD");
+        }
+        String pw = request.newPassword();
+        if (!strong(pw, user.getUsername())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "PASSWORD_TOO_WEAK");
+        if (passwordEncoder.matches(pw, user.getPasswordHash())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SAME_PASSWORD");
+        user.setPasswordHash(passwordEncoder.encode(pw));
+        user.setMustChangePassword(false);
+        user.setUpdatedAt(java.time.Instant.now());
+        userRepository.save(user);
+        audit.recordAs(user.getId(), user.getFullName(), "AUTH", "PASSWORD_CHANGED", "USER", user.getId(),
+                user.getFullName() + " a changé son mot de passe");
+        return response(user, jwtService.generateToken(user), false);
+    }
+
+    /** At least 10 characters, with a letter and a digit, and not the username. */
+    static boolean strong(String pw, String username) {
+        if (pw == null || pw.length() < 10 || pw.length() > 200) return false;
+        if (pw.equalsIgnoreCase(username)) return false;
+        return pw.chars().anyMatch(Character::isLetter) && pw.chars().anyMatch(Character::isDigit);
+    }
+
+    public record ChangePasswordRequest(@jakarta.validation.constraints.Size(max = 200) String currentPassword,
+                                        @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 200) String newPassword) {
     }
 
     @PostMapping("/logout")

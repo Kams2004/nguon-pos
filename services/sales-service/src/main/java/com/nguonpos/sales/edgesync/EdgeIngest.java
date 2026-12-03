@@ -49,10 +49,13 @@ public class EdgeIngest {
     private final JsonMapper json;
 
     private final com.nguonpos.sales.ticket.TicketPrints prints;
+    private final com.nguonpos.sales.reset.DataReset reset;
 
     public EdgeIngest(SyncEntryProcessor processor, DeviceRegistry registry, EdgeSessions sessions, EventHub hub, JdbcTemplate jdbc,
-                      JsonMapper json, com.nguonpos.sales.ticket.TicketPrints prints) {
+                      JsonMapper json, com.nguonpos.sales.ticket.TicketPrints prints,
+                      com.nguonpos.sales.reset.DataReset reset) {
         this.prints = prints;
+        this.reset = reset;
         this.processor = processor;
         this.registry = registry;
         this.sessions = sessions;
@@ -96,6 +99,14 @@ public class EdgeIngest {
                 continue;
             }
 
+            if (reset.before(madeAt(r))) {
+                // Made before the data was erased: acknowledged (the till stops sending it), not taken in.
+                result.put("status", "DUPLICATE");
+                result.put("reason", "BEFORE_RESET");
+                advance(origin, seq);
+                continue;
+            }
+
             UUID actor = UUID.fromString(r.get("actorUserId").asString());
             Claims claims = actorClaims(pusher, actor);
             String type = r.get("type").asString();
@@ -124,13 +135,29 @@ public class EdgeIngest {
                 result.put("reason", "UNKNOWN_TYPE");
             }
             // Handled — even if refused, it will not be resent.
-            jdbc.update("""
-                    INSERT INTO sales.edge_origin_watermark (origin_device_id, last_seq) VALUES (?, ?)
-                    ON CONFLICT (origin_device_id) DO UPDATE SET last_seq = excluded.last_seq""", origin, seq);
+            advance(origin, seq);
         }
         if (sales) hub.publish("SALES_CHANGED", Map.of("terminalId", pusher.id()), true);
         if (sales || scans) hub.publish("SCANS_CHANGED", Map.of("terminalId", pusher.id()), true);
         return results;
+    }
+
+    private void advance(UUID origin, long seq) {
+        jdbc.update("""
+                INSERT INTO sales.edge_origin_watermark (origin_device_id, last_seq) VALUES (?, ?)
+                ON CONFLICT (origin_device_id) DO UPDATE SET last_seq = excluded.last_seq""", origin, seq);
+    }
+
+    /** When the till made the record: its hybrid-clock stamp ("millis-counter"), null when absent or unreadable. */
+    static java.time.Instant madeAt(JsonNode r) {
+        String hlc = r.path("hlc").asString("");
+        int dash = hlc.indexOf('-');
+        if (dash <= 0) return null;
+        try {
+            return java.time.Instant.ofEpochMilli(Long.parseLong(hlc.substring(0, dash)));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public long watermark(UUID origin) {

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { GateChoice } from "../lib/api/types";
+import type { GateChoice, LoginResponse } from "../lib/api/types";
 import { api } from "../lib/api/client";
 import { clearSession, getOrCreateTerminalId, saveSession, type GateSession, type Session } from "../lib/offline/session";
 import { runSync } from "../lib/offline/sync";
@@ -49,6 +49,21 @@ export class GateChoiceNeeded extends Error {
     super(gates.length ? "GATE_CHOICE" : "NO_GATE_ASSIGNED");
     this.gates = gates;
     this.start = start;
+  }
+}
+
+/**
+ * First sign-in with a password someone else gave (the first admin after a
+ * reset): the login stops here until a new password is chosen; `finish` sets
+ * it and completes the login.
+ */
+export class PasswordChangeNeeded extends Error {
+  readonly fullName: string;
+  readonly finish: (newPassword: string) => Promise<Session>;
+  constructor(fullName: string, finish: (newPassword: string) => Promise<Session>) {
+    super("PASSWORD_CHANGE_NEEDED");
+    this.fullName = fullName;
+    this.finish = finish;
   }
 }
 
@@ -166,7 +181,14 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
   }, [session?.token, terminalId]);
 
   const login = useCallback(async (username: string, password: string) => {
-    const loginRes = await api.login(username, password);
+    const first = await api.login(username, password);
+    if (first.mustChangePassword) {
+      throw new PasswordChangeNeeded(first.fullName, async (newPassword) => proceed(await api.changePassword(first.token, newPassword)));
+    }
+    return proceed(first);
+  }, []);
+
+  const proceed = async (loginRes: LoginResponse): Promise<Session> => {
     // The gate this browser till works at, for this login.
     const start = async (gateId: string | null) => {
       const bootstrap = gateId ? await api.bootstrap(loginRes.token, gateId) : null;
@@ -195,7 +217,7 @@ function BrowserSessionProvider({ children }: { children: ReactNode }) {
     if (gates.length > 1) throw new GateChoiceNeeded(gates, start);
     if (loginRes.role === "COORDINATOR") return start(null);
     throw new GateChoiceNeeded([], start); // a cashier allowed at no open gate
-  }, []);
+  };
 
   const logout = useCallback(() => {
     forgetSaleDrafts(); // whoever logs in next starts on a new sale

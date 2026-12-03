@@ -13,6 +13,8 @@ public record LoginResponse(
         /** The one allowed gate, when there is exactly one (older clients). */
         UUID assignedGateId,
         /** Gates where this user may work; empty = every gate. */
-        List<UUID> gateIds
+        List<UUID> gateIds,
+        /** First sign-in with a given password: the token only allows choosing a new one (POST /auth/password). */
+        boolean mustChangePassword
 ) {
 }

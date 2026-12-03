@@ -49,6 +49,24 @@ public class JwtService {
                 .compact();
     }
 
+    /**
+     * Given at sign-in to an account that must choose a new password first:
+     * good only for that (POST /auth/password), for 15 minutes. Every service
+     * refuses it elsewhere (role PASSWORD_CHANGE).
+     */
+    public String generatePasswordChangeToken(AppUser user) {
+        return Jwts.builder()
+                .subject(user.getUsername())
+                .claim("userId", user.getId().toString())
+                .claim("fullName", user.getFullName())
+                .claim("establishmentId", user.getEstablishmentId().toString())
+                .claim("role", "PASSWORD_CHANGE")
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + 15L * 60 * 1000))
+                .signWith(key)
+                .compact();
+    }
+
     public Claims parseClaims(String token) {
         return Jwts.parser()
                 .verifyWith(key)

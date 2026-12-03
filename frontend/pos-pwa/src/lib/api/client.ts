@@ -84,6 +84,15 @@ export const api = {
     });
   },
 
+  /** Sets a new password; with the token of a first sign-in no current password is needed. Answers like login. */
+  changePassword(token: string, newPassword: string, currentPassword?: string): Promise<LoginResponse> {
+    return request(`${AUTH_BASE}/auth/password`, {
+      method: "POST",
+      headers: authHeader(token),
+      body: JSON.stringify({ newPassword, currentPassword }),
+    });
+  },
+
   /** The till's documents for a gate the user may work at (none: their only gate). */
   bootstrap(token: string, gateId?: string): Promise<BootstrapResponse> {
     const q = gateId ? `?gateId=${encodeURIComponent(gateId)}` : "";

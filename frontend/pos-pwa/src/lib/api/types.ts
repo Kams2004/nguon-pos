@@ -11,6 +11,8 @@ export type LoginResponse = {
   assignedGateId: string | null;
   /** Gates where this user may work; empty = every gate. Absent from an older server. */
   gateIds?: string[];
+  /** First sign-in with a given password: `token` only allows choosing a new one (api.changePassword). */
+  mustChangePassword?: boolean;
 };
 
 /** A gate a browser till's cashier may pick at login. */

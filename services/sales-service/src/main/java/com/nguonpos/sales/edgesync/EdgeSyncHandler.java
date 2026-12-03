@@ -35,6 +35,8 @@ public class EdgeSyncHandler extends TextWebSocketHandler {
 
     public static final int PROTOCOL = 1;
     static final String DEVICE = "edge.device";
+    /** A till revoked, or unknown since the data was erased: closed with 4403 as soon as it connects. */
+    static final String NOT_ACTIVE = "edge.notActive";
     private static final Logger log = LoggerFactory.getLogger(EdgeSyncHandler.class);
 
     private final EdgeSessions sessions;
@@ -52,12 +54,17 @@ public class EdgeSyncHandler extends TextWebSocketHandler {
     }
 
     @Override
-    public void afterConnectionEstablished(WebSocketSession ws) {
+    public void afterConnectionEstablished(WebSocketSession ws) throws java.io.IOException {
+        if (ws.getAttributes().containsKey(NOT_ACTIVE)) {
+            ws.close(EdgeSessions.REVOKED);
+            return;
+        }
         sessions.register(ws, device(ws));
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession ws, TextMessage message) {
+        if (ws.getAttributes().containsKey(NOT_ACTIVE)) return;
         Device device = device(ws);
         EdgeSessions.Live live = liveOf(ws, device);
         JsonNode frame = json.readTree(message.getPayload());
@@ -102,6 +109,7 @@ public class EdgeSyncHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession ws, CloseStatus status) {
+        if (ws.getAttributes().containsKey(NOT_ACTIVE)) return;
         sessions.unregister(ws, device(ws));
     }
 

@@ -18,14 +18,23 @@ public class SyncService {
     private final SyncEntryProcessor entryProcessor;
     private final EventHub hub;
 
-    public SyncService(SyncEntryProcessor entryProcessor, EventHub hub) {
+    private final com.nguonpos.sales.reset.DataReset reset;
+
+    public SyncService(SyncEntryProcessor entryProcessor, EventHub hub, com.nguonpos.sales.reset.DataReset reset) {
         this.entryProcessor = entryProcessor;
         this.hub = hub;
+        this.reset = reset;
     }
 
     public SaleSyncResponse syncTransactions(SaleSyncRequest request, UUID establishmentId, UUID cashierUserId, Claims claims) {
         List<SaleSyncResponse.EntryResult> results = new ArrayList<>();
         for (SaleSyncRequest.SaleEntry entry : request.entries()) {
+            // Made before the data was erased (a browser that kept it): refused for good, not taken in.
+            if (reset.before(entry.createdAtClient())) {
+                results.add(new SaleSyncResponse.EntryResult(entry.idempotencyKey(), SaleSyncResponse.Status.REJECTED, null,
+                        java.time.Instant.now(), "BEFORE_RESET"));
+                continue;
+            }
             results.add(entryProcessor.processSaleEntry(entry, request.terminalId(), request.gateId(), establishmentId, cashierUserId, claims));
         }
         // After every entry's own transaction has committed — admin screens
@@ -42,6 +51,10 @@ public class SyncService {
     public ScanSyncResponse syncScans(ScanSyncRequest request, UUID establishmentId, UUID scannedByUserId, Claims claims) {
         List<ScanSyncResponse.EntryResult> results = new ArrayList<>();
         for (ScanSyncRequest.ScanEntry entry : request.entries()) {
+            if (reset.before(entry.scannedAt())) {
+                results.add(new ScanSyncResponse.EntryResult(entry.clientScanId(), ScanSyncResponse.SyncStatus.DUPLICATE_IGNORED, null, "BEFORE_RESET"));
+                continue;
+            }
             results.add(entryProcessor.processScanEntry(entry, request.terminalId(), request.gateId(), establishmentId, scannedByUserId, claims));
         }
         if (!results.isEmpty()) {

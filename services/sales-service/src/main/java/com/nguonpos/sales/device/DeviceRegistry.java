@@ -168,6 +168,11 @@ public class DeviceRegistry {
     }
 
     /** The enrolled, active device presenting this certificate, if any. */
+    /** A certificate this server's device CA issued (whatever became of its till). */
+    public boolean issuedHere(X509Certificate cert) {
+        return ca.issuedHere(cert);
+    }
+
     public Optional<Device> activeByCertificate(X509Certificate cert) {
         if (!ca.issuedHere(cert)) return Optional.empty();
         return jdbc.query("""

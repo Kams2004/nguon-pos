@@ -56,6 +56,10 @@ public class AppUser {
     @Column(nullable = false)
     private boolean active;
 
+    /** Must choose a new password at the next sign-in (set by deploy/vps/reset-data.sh for the first admin). */
+    @Column(nullable = false)
+    private boolean mustChangePassword;
+
     @Column(nullable = false)
     private Instant createdAt;
 

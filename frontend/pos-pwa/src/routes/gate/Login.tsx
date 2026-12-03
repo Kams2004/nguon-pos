@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, DoorOpen, Eye, EyeOff } from "lucide-react";
-import { GateChoiceNeeded, useSession } from "../../context/SessionContext";
+import { GateChoiceNeeded, PasswordChangeNeeded, useSession } from "../../context/SessionContext";
+import { ChoosePassword } from "../../components/ChoosePassword";
 import type { Session } from "../../lib/offline/session";
 import { useBranding } from "../../context/BrandingContext";
 import { useI18n } from "../../i18n";
@@ -34,6 +35,8 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   // Browser till, cashier allowed at several gates: which one today.
   const [choice, setChoice] = useState<GateChoiceNeeded | null>(null);
+  // First sign-in with a given password: a new one first.
+  const [pwChange, setPwChange] = useState<PasswordChangeNeeded | null>(null);
 
   const remembered = () => {
     // Only the username is remembered — never the password.
@@ -71,6 +74,11 @@ export default function Login() {
     } catch (err) {
       if (err instanceof GateChoiceNeeded && err.gates.length > 0) {
         setChoice(err);
+        return;
+      }
+      if (err instanceof PasswordChangeNeeded) {
+        setPassword("");
+        setPwChange(err);
         return;
       }
       const code = err instanceof EdgeError || err instanceof GateChoiceNeeded ? (err instanceof EdgeError ? err.code : err.message) : "";
@@ -116,6 +124,25 @@ export default function Login() {
           <p className="text-sm">{t("shell.brand.heritage")}</p>
         </div>
 
+        {pwChange ? (
+          <ChoosePassword
+            fullName={pwChange.fullName}
+            username={username}
+            onCancel={() => setPwChange(null)}
+            onSubmit={async (newPassword) => {
+              try {
+                enter(await pwChange.finish(newPassword));
+              } catch (err) {
+                if (err instanceof GateChoiceNeeded && err.gates.length > 0) {
+                  setPwChange(null);
+                  setChoice(err);
+                  return;
+                }
+                throw err;
+              }
+            }}
+          />
+        ) : (
         <form onSubmit={handleSubmit} className="w-full max-w-md space-y-5 rounded-3xl bg-white p-7 shadow-2xl shadow-black/30 sm:p-8">
           <div>
             <h1 className="font-display text-3xl font-bold text-royal">{t("shell.login.welcome")}</h1>
@@ -218,6 +245,7 @@ export default function Login() {
             </>
           )}
         </form>
+        )}
       </div>
     </div>
   );

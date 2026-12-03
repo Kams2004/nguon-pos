@@ -186,6 +186,50 @@ class EdgeSyncIntegrationTest {
         assertThat(revoked.statusCode()).isEqualTo(204);
         assertThat(chB.closed.get(5, TimeUnit.SECONDS)).isEqualTo(4403);
         assertThat(b.tryConnect()).isFalse();
+        assertThat(b.connect().closed.get(5, TimeUnit.SECONDS)).isEqualTo(4403); // told why, so it shows its enrollment screen
+    }
+
+    @Test
+    void afterTheDataIsErasedATillIsToldToEnrollAgainAndWhatItMadeBeforeIsNotTakenIn() throws Exception {
+        Till t = enroll("Caisse remise à zéro");
+        Channel ch = t.connect();
+        ch.next("WELCOME");
+        ch.send(push(t, 1, "SALE", saleEntry(UUID.randomUUID(), UUID.randomUUID())));
+        assertThat(ch.next("ACK").get("results").get(0).get("status").asString()).isEqualTo("ACCEPTED");
+        ch.ws.sendClose(1000, "");
+
+        // deploy/vps/reset-data.sh: the till's row goes (its sequence watermark stays), the reset is dated.
+        Instant before = Instant.now().minusSeconds(60);
+        jdbc.update("DELETE FROM sales.device WHERE id = ?", t.id);
+        jdbc.update("INSERT INTO sales.data_reset (id, reset_at) VALUES (1, now()) ON CONFLICT (id) DO UPDATE SET reset_at = excluded.reset_at");
+        try {
+            // Unknown now, but its certificate is ours: told so (4403), not left retrying.
+            assertThat(t.connect().closed.get(5, TimeUnit.SECONDS)).isEqualTo(4403);
+
+            // Enrolled again (same machine, same identity, numbering continues).
+            HttpResponse<String> again = enrollRequest(t.id, createCode("Caisse remise à zéro"), t.keys);
+            assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+            t.certPem = JSON.readTree(again.body()).get("certificatePem").asString();
+            Thread.sleep(31_000); // DataReset reads the date at most every 30 s
+            Channel ch2 = t.connect();
+            assertThat(ch2.next("WELCOME").get("watermark").asLong()).isEqualTo(1);
+
+            // A sale made before the reset, still waiting on the till: acknowledged, not taken in.
+            UUID old = UUID.randomUUID();
+            ch2.send(push(t, 2, "SALE", saleEntry(old, UUID.randomUUID()), String.format("%013d-0000", before.toEpochMilli())));
+            JsonNode skipped = ch2.next("ACK").get("results").get(0);
+            assertThat(skipped.get("status").asString()).isEqualTo("DUPLICATE");
+            assertThat(skipped.get("reason").asString()).isEqualTo("BEFORE_RESET");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.transaction WHERE id = ?", Integer.class, old)).isZero();
+
+            // The next one, made after: taken in.
+            UUID fresh = UUID.randomUUID();
+            ch2.send(push(t, 3, "SALE", saleEntry(fresh, UUID.randomUUID())));
+            assertThat(ch2.next("ACK").get("results").get(0).get("status").asString()).isEqualTo("ACCEPTED");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.transaction WHERE id = ?", Integer.class, fresh)).isEqualTo(1);
+        } finally {
+            jdbc.update("DELETE FROM sales.data_reset");
+        }
     }
 
     @Test
@@ -561,10 +605,17 @@ class EdgeSyncIntegrationTest {
             return ch;
         }
 
+        /** Connected and kept: not refused at the door, nor sent away right after. */
         boolean tryConnect() {
             try {
-                connect().ws.sendClose(1000, "");
-                return true;
+                Channel ch = connect();
+                try {
+                    ch.closed.get(1, TimeUnit.SECONDS);
+                    return false;
+                } catch (java.util.concurrent.TimeoutException stillOpen) {
+                    ch.ws.sendClose(1000, "");
+                    return true;
+                }
             } catch (Exception e) {
                 return false;
             }
