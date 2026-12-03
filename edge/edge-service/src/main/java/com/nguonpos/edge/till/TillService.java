@@ -352,14 +352,26 @@ public class TillService {
     public record PrintResult(String printId, boolean reprint, List<Map<String, Object>> tickets) {
     }
 
+    /** Wrong reprint codes typed on this till lately: 5 within 15 minutes and it stops checking for a while. */
+    private final java.util.Deque<Instant> wrongCodes = new java.util.ArrayDeque<>();
+    static final int MAX_WRONG_CODES = 5;
+    static final java.time.Duration WRONG_CODE_WINDOW = java.time.Duration.ofMinutes(15);
+
     /**
      * Records tickets just printed on paper. Each ticket's count goes up; a
-     * ticket printed before makes this a reprint, which needs a reason. The
-     * record is signed and sent to central like a sale, so every reprint is
-     * known there with who made it, on which till, when and why.
+     * ticket printed before makes this a reprint, which needs the gate's code
+     * of the day — given by a supervisor (the admin sees it in "Portes &
+     * caisses"). The record is signed and sent to central like a sale, so
+     * every reprint is known there with who made it, on which till and when.
      */
-    public PrintResult recordPrint(LocalUser cashier, String saleId, List<String> ticketIds, String reason) {
+    public PrintResult recordPrint(LocalUser cashier, String saleId, List<String> ticketIds, String code) {
         if (ticketIds == null || ticketIds.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "NO_TICKET");
+        boolean again = ticketIds.stream().anyMatch(id -> {
+            Integer n = jdbc.queryForList("SELECT print_count FROM ticket WHERE id = ? AND sale_id = ?", Integer.class, id, saleId)
+                    .stream().findFirst().orElse(0);
+            return n > 0;
+        });
+        if (again) checkReprintCode(code);
         String printId = UUID.randomUUID().toString();
         return tx.execute(s -> {
             List<Map<String, Object>> printed = new ArrayList<>();
@@ -373,19 +385,37 @@ public class TillService {
                 jdbc.update("UPDATE ticket SET print_count = ? WHERE id = ?", printNo, ticketId);
                 printed.add(Map.of("ticketId", ticketId, "ticketNumber", rows.getFirst().get("ticket_number"), "printNo", printNo));
             }
-            String why = reason == null ? "" : reason.strip();
-            if (reprint && why.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "REPRINT_REASON_REQUIRED");
+            if (reprint && !again) checkReprintCode(code); // printed meanwhile from elsewhere
             Map<String, Object> payload = new java.util.LinkedHashMap<>();
             payload.put("printId", printId);
             payload.put("transactionId", saleId);
             payload.put("tickets", printed);
             payload.put("reprint", reprint);
-            payload.put("reason", reprint ? why : null);
+            // "CODE": authorised with the supervisor's code of the day.
+            payload.put("reason", reprint ? "CODE" : null);
             payload.put("printedAt", Instant.now().toString());
             log.append(EventLog.PRINT, cashier.id(), json.writeValueAsString(payload));
             if (reprint) live.publish("TICKET_REPRINTED", Map.of("saleId", saleId));
             return new PrintResult(printId, reprint, printed);
         });
+    }
+
+    private synchronized void checkReprintCode(String code) {
+        Instant now = Instant.now();
+        while (!wrongCodes.isEmpty() && wrongCodes.peekFirst().isBefore(now.minus(WRONG_CODE_WINDOW))) wrongCodes.pollFirst();
+        if (wrongCodes.size() >= MAX_WRONG_CODES) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_ATTEMPTS");
+        if (code == null || code.isBlank()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "REPRINT_CODE_REQUIRED");
+        String secret = catalog.signingSecret().orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "NO_CATALOG"));
+        if (!com.nguonpos.synccore.qr.ReprintCode.accepts(secret, code, now)) {
+            wrongCodes.addLast(now);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "WRONG_REPRINT_CODE");
+        }
+        wrongCodes.clear();
+    }
+
+    /** Tests: forget wrong codes typed so far. */
+    public synchronized void clearWrongCodes() {
+        wrongCodes.clear();
     }
 
     /** Another till of the gate printed these tickets: its counts, so a reprint here is known as one. */

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Clock, DoorOpen, Globe, KeyRound, MonitorSmartphone, Pencil, Plus, ShieldOff, Ticket, Users, X } from "lucide-react";
+import { Check, Clock, Copy, DoorOpen, Eye, EyeOff, Globe, KeyRound, Loader2, MonitorSmartphone, Pencil, Plus, ShieldOff, Ticket, Users, X } from "lucide-react";
 import { useLiveRefresh, useSession } from "../../context/SessionContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { api, errorMessage } from "../../lib/api/client";
-import type { AdminGate, AdminTicketType, Device, EnrollmentCode, PendingEnrollment, TerminalStatus } from "../../lib/api/types";
+import type { AdminGate, AdminTicketType, Device, EnrollmentCode, PendingEnrollment, ReprintCode, TerminalStatus } from "../../lib/api/types";
 import { formatDateTime, formatTime } from "../../lib/format";
 import { Modal, PageHeader, Pill, RefreshButton, SkeletonCards } from "../../components/ui";
 import { GuideButton } from "../../components/SetupGuide";
@@ -258,6 +258,84 @@ export default function Gates() {
   );
 }
 
+/**
+ * The gate's reprint code of the day, hidden until asked for: the admin reads
+ * it out to the gate's supervisors, who give it to a cashier when a ticket has
+ * to be printed again. It changes by itself every day at midnight; shown, it
+ * hides again after a minute so it doesn't stay on a screen others can see.
+ */
+function ReprintCodeButton({ gateId }: { gateId: string }) {
+  const { t } = useI18n();
+  const { session } = useSession();
+  const [shown, setShown] = useState<ReprintCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!shown) return;
+    const left = new Date(shown.validUntil).getTime() - Date.now();
+    const id = setTimeout(() => setShown(null), Math.max(0, Math.min(60_000, left)));
+    return () => clearTimeout(id);
+  }, [shown]);
+
+  const reveal = async () => {
+    if (!session) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const mine = (await api.reprintCodes(session.token)).find((c) => c.gateId === gateId) ?? null;
+      setShown(mine);
+      setFailed(mine === null);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async () => {
+    if (!shown) return;
+    try {
+      await navigator.clipboard.writeText(shown.code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* no clipboard (plain http): the code is on screen anyway */
+    }
+  };
+
+  if (!shown) {
+    return (
+      <button
+        onClick={reveal}
+        disabled={busy}
+        title={t("settings.gates.reprintCodeHint")}
+        className={`btn-outline px-3 py-1.5 text-xs ${failed ? "text-destructive" : ""}`}
+      >
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
+        {failed ? t("settings.gates.reprintCodeError") : t("settings.gates.reprintCode")}
+      </button>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1 rounded-xl bg-amber-50 py-1 pl-3 pr-1 ring-1 ring-amber-200" title={t("settings.gates.reprintCodeHint")}>
+      <div className="mr-1 leading-tight">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">{t("settings.gates.reprintCodeToday")}</p>
+        <p className="font-mono text-lg font-bold tabular-nums tracking-[0.2em] text-amber-950" aria-live="polite">
+          {shown.code.slice(0, 3)} {shown.code.slice(3)}
+        </p>
+      </div>
+      <button onClick={copy} className="rounded-lg p-2 text-amber-900 hover:bg-amber-100" aria-label={t("settings.gates.reprintCodeCopy")}>
+        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+      </button>
+      <button onClick={() => setShown(null)} className="rounded-lg p-2 text-amber-900 hover:bg-amber-100" aria-label={t("settings.gates.reprintCodeHide")}>
+        <EyeOff className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 /** The number the next till of this gate will most likely get. */
 function nextTillNo(gateId: string, data: Data): number {
   const max = data.devices.filter((d) => d.gateId === gateId).reduce((m, d) => Math.max(m, d.deviceNo), 0);
@@ -337,7 +415,8 @@ function GateSection({
           </p>
         </div>
         {isSuperAdmin && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {gate.active && <ReprintCodeButton gateId={gate.id} />}
             <button onClick={onEdit} className="btn-outline px-3 py-1.5 text-xs">
               <Pencil className="h-3.5 w-3.5" /> {t("common.edit")}
             </button>

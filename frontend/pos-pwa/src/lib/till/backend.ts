@@ -47,10 +47,10 @@ export type TillBackend = {
   saleForReprint(session: GateSession, id: string): Promise<ReprintableSale | null>;
   /**
    * Tickets of a sale just printed on paper. A reprint (a ticket printed
-   * before) needs a reason; it is reported to the back office. Returns each
-   * ticket's print count now.
+   * before) needs the gate's code of the day, from a supervisor; it is
+   * reported to the back office. Returns each ticket's print count now.
    */
-  recordPrint(session: GateSession, saleId: string, tickets: IssuedTicket[], reason: string | null): Promise<Record<string, number>>;
+  recordPrint(session: GateSession, saleId: string, tickets: IssuedTicket[], code: string | null): Promise<Record<string, number>>;
 };
 
 const ticketTypeName = (session: GateSession, id: string) => session.bootstrap.ticketTypes.find((t) => t.id === id)?.name ?? "—";
@@ -172,8 +172,8 @@ const edgeTill: TillBackend = {
       reprints: s.reprints ?? 0,
     }));
   },
-  async recordPrint(session, saleId, tickets, reason) {
-    const r = await edge.recordPrint(session.token, saleId, tickets.map((t) => t.id), reason);
+  async recordPrint(session, saleId, tickets, code) {
+    const r = await edge.recordPrint(session.token, saleId, tickets.map((t) => t.id), code);
     return Object.fromEntries(r.tickets.map((t) => [t.ticketId, t.printNo]));
   },
   async saleForReprint(session, id) {

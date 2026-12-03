@@ -106,7 +106,11 @@ export function ReprintToasts({ alerts, onDismiss, onOpen }: { alerts: Alert[]; 
                 time: formatTime(a.at),
               })}
             </p>
-            {a.reason && <p className="mt-0.5 truncate text-xs text-muted-foreground">« {a.reason} »</p>}
+            {a.reason && (
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {a.reason === "CODE" ? t("reports.reprints.byCode") : `« ${a.reason} »`}
+              </p>
+            )}
             <Link to={REPORT} onClick={onOpen} className="mt-1 inline-block text-xs font-semibold text-secondary hover:underline">
               {t("reports.reprints.see")}
             </Link>

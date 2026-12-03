@@ -16,6 +16,7 @@ import type {
   DesignOptions,
   AdminEstablishment,
   AdminGate,
+  ReprintCode,
   AdminTicketType,
   AdminUser,
   BootstrapResponse,
@@ -271,6 +272,11 @@ export const api = {
 
   listGates(token: string): Promise<AdminGate[]> {
     return request(`${CATALOG_BASE}/catalog/admin/gates`, { headers: authHeader(token) });
+  },
+
+  /** Each gate's reprint code of the day (changes at midnight, Douala time). */
+  reprintCodes(token: string): Promise<ReprintCode[]> {
+    return request(`${CATALOG_BASE}/catalog/admin/gates/reprint-codes`, { headers: authHeader(token) });
   },
 
   createGate(token: string, name: string, code: string): Promise<AdminGate> {

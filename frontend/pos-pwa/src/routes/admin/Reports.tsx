@@ -222,7 +222,7 @@ export default function Reports() {
         gateName(r.gateId),
         r.deviceLabel ?? "",
         r.printNo,
-        r.reason ?? "",
+        r.reason === "CODE" ? t("reports.reprints.byCode") : (r.reason ?? ""),
       ]),
       t("reports.reprints.csvFile", { date: dayKey(start) }),
     );

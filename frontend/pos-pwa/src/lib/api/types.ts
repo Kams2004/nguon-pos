@@ -158,6 +158,8 @@ export type TillSession = {
 };
 
 export type AdminGate = { id: string; name: string; code: string; active: boolean };
+/** A gate's reprint code of the day: supervisors give it to cashiers to print a ticket again. */
+export type ReprintCode = { gateId: string; code: string; validUntil: string };
 
 export type AdminTicketType = {
   id: string;

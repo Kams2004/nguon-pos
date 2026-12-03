@@ -33,7 +33,7 @@ Imprimante bloquée, plus de papier, billet perdu par le client :
 1. Onglet **Mes ventes** (en haut).
 2. **Aujourd'hui** ou **Toutes** ; cherchez la référence si besoin.
 3. **Réimprimer** sur la vente, puis le bouton d'impression voulu.
-4. Choisissez **pourquoi** (imprimante en panne, billet abîmé, billet perdu, autre).
+4. La caisse demande le **code superviseur** : demandez à votre superviseur le code du jour de votre porte (6 chiffres) et saisissez-le. Le code change chaque jour à minuit. Après 5 codes faux, il faut attendre 15 minutes.
 5. **Retour à mes ventes** pour revenir à la liste.
 
 > Toute réimpression est enregistrée à votre nom, marquée « RÉIMPRESSION · copie n° … » sur le billet, et signalée à l'administration. Ne réimprimez **jamais** un billet à la place d'une nouvelle vente : un nouveau client = une nouvelle vente.

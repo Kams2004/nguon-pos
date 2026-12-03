@@ -170,11 +170,11 @@ export const edge = {
   recentSales: (session: string, limit = 200, mine = false) =>
     call<EdgeSaleSummary[]>(`/sales?limit=${limit}${mine ? "&mine=true" : ""}`, { session }),
   sale: (session: string, id: string) => call<EdgeSale>(`/sales/${encodeURIComponent(id)}`, { session }),
-  /** Tickets of a sale just printed on paper; a reprint needs a reason. */
-  recordPrint: (session: string, saleId: string, ticketIds: string[], reason: string | null) =>
+  /** Tickets of a sale just printed on paper; a reprint needs the gate's code of the day. */
+  recordPrint: (session: string, saleId: string, ticketIds: string[], code: string | null) =>
     call<{ printId: string; reprint: boolean; tickets: { ticketId: string; ticketNumber: string; printNo: number }[] }>(
       `/sales/${encodeURIComponent(saleId)}/prints`,
-      { method: "POST", session, body: JSON.stringify({ ticketIds, reason }) },
+      { method: "POST", session, body: JSON.stringify({ ticketIds, code }) },
     ),
   scan: (session: string, qrContent: string) =>
     call<EdgeScanResult>("/scans", { method: "POST", session, body: JSON.stringify({ qrContent }) }),

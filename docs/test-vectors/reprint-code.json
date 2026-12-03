@@ -1,0 +1,35 @@
+{
+  "description": "Daily reprint code of a gate: HMAC-SHA256, key = the gate's signing secret as its UTF-8 string, message = 'nguon-reprint-code|' + the day (YYYY-MM-DD, Africa/Douala); first 4 bytes big-endian, & 0x7fffffff, mod 1000000, 6 digits zero-padded.",
+  "vectors": [
+    {
+      "secret": "abababababababababababababababababababababababababababababababab",
+      "day": "2026-12-04",
+      "code": "225896"
+    },
+    {
+      "secret": "abababababababababababababababababababababababababababababababab",
+      "day": "2026-12-05",
+      "code": "663478"
+    },
+    {
+      "secret": "abababababababababababababababababababababababababababababababab",
+      "day": "2027-01-01",
+      "code": "589564"
+    },
+    {
+      "secret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "day": "2026-12-04",
+      "code": "117388"
+    },
+    {
+      "secret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "day": "2026-12-05",
+      "code": "147399"
+    },
+    {
+      "secret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "day": "2027-01-01",
+      "code": "491669"
+    }
+  ]
+}

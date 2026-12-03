@@ -183,25 +183,31 @@ class EdgeServiceTest {
     }
 
     @Test
-    void everyPrintIsCountedAndAReprintNeedsAReasonAndIsRecordedForCentral() throws Exception {
+    void everyPrintIsCountedAndAReprintNeedsTheGatesCodeOfTheDay() throws Exception {
         String session = login("cashier1", "secret");
         JsonNode sale = sell(session, 2);
         String saleId = sale.get("id").asString();
         String t1 = sale.get("tickets").get(0).get("id").asString();
         String t2 = sale.get("tickets").get(1).get("id").asString();
         assertThat(sale.get("tickets").get(0).get("printCount").asInt()).isZero();
+        String code = com.nguonpos.synccore.qr.ReprintCode.of(SECRET, com.nguonpos.synccore.qr.ReprintCode.day(Instant.now()));
+        String wrong = code.equals("000000") ? "111111" : "000000";
 
-        // First print: no reason asked.
+        // First print: no code asked.
         HttpResponse<String> first = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\",\"" + t2 + "\"]}");
         assertThat(first.statusCode()).as(first.body()).isEqualTo(200);
         assertThat(JSON.readTree(first.body()).get("reprint").asBoolean()).isFalse();
 
-        // Again: a reprint — refused without a reason, recorded with one.
-        HttpResponse<String> noReason = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\"]}");
-        assertThat(noReason.statusCode()).isEqualTo(400);
-        assertThat(noReason.body()).contains("REPRINT_REASON_REQUIRED");
+        // Again: a reprint — refused without the code or with a wrong one, recorded with the right one.
+        HttpResponse<String> noCode = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\"]}");
+        assertThat(noCode.statusCode()).isEqualTo(403);
+        assertThat(noCode.body()).contains("REPRINT_CODE_REQUIRED");
+        HttpResponse<String> badCode = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t1 + "\"],\"code\":\"" + wrong + "\"}");
+        assertThat(badCode.statusCode()).isEqualTo(403);
+        assertThat(badCode.body()).contains("WRONG_REPRINT_CODE");
         HttpResponse<String> again = post("/local/v1/sales/" + saleId + "/prints", session,
-                "{\"ticketIds\":[\"" + t1 + "\"],\"reason\":\"Papier coincé\"}");
+                "{\"ticketIds\":[\"" + t1 + "\"],\"code\":\"" + code + "\"}");
+        assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
         JsonNode reprint = JSON.readTree(again.body());
         assertThat(reprint.get("reprint").asBoolean()).isTrue();
         assertThat(reprint.get("tickets").get(0).get("printNo").asInt()).isEqualTo(2);
@@ -218,9 +224,16 @@ class EdgeServiceTest {
         assertThat(prints).hasSize(2);
         JsonNode recorded = JSON.readTree((String) prints.get(1).get("payload"));
         assertThat(recorded.get("reprint").asBoolean()).isTrue();
-        assertThat(recorded.get("reason").asString()).isEqualTo("Papier coincé");
+        assertThat(recorded.get("reason").asString()).isEqualTo("CODE");
         JsonNode mine = JSON.readTree(send(withUi("/local/v1/sales?mine=true").header("Authorization", "Bearer " + session).GET(), null).body());
         for (JsonNode s : mine) if (s.get("id").asString().equals(saleId)) assertThat(s.get("reprints").asInt()).isEqualTo(1);
+
+        // Guessing is stopped: after 5 wrong codes, even the right one waits.
+        for (int i = 0; i < 5; i++) post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t2 + "\"],\"code\":\"" + wrong + "\"}");
+        HttpResponse<String> locked = post("/local/v1/sales/" + saleId + "/prints", session, "{\"ticketIds\":[\"" + t2 + "\"],\"code\":\"" + code + "\"}");
+        assertThat(locked.statusCode()).isEqualTo(429);
+        assertThat(locked.body()).contains("TOO_MANY_ATTEMPTS");
+        till.clearWrongCodes(); // the other tests start clean
     }
 
     @Test

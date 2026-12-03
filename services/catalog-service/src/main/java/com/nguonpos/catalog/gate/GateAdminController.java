@@ -101,4 +101,21 @@ public class GateAdminController {
             return new GateSummary(g.getId(), g.getName(), g.getCode(), g.isActive());
         }
     }
+
+    /**
+     * Each gate's reprint code of the day (6 digits, new at midnight, Douala):
+     * the admin gives it to the gate's supervisors, who type it on a till to
+     * let a ticket be printed again. The tills check it on their own.
+     */
+    @GetMapping("/reprint-codes")
+    public List<ReprintCodeView> reprintCodes(@AuthenticationPrincipal Claims claims) {
+        UUID establishmentId = UUID.fromString(claims.get("establishmentId", String.class));
+        Instant now = Instant.now();
+        return gateRepository.findByEstablishmentIdOrderByNameAsc(establishmentId).stream()
+                .map(g -> new ReprintCodeView(g.getId(), ReprintCode.of(g.getSigningSecret(), ReprintCode.day(now)), ReprintCode.validUntil(now)))
+                .toList();
+    }
+
+    public record ReprintCodeView(UUID gateId, String code, Instant validUntil) {
+    }
 }

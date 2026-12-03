@@ -68,7 +68,7 @@ export function ReprintReport({
                       n° {r.printNo}
                     </span>
                   </td>
-                  <td className="td max-w-[22rem] whitespace-normal text-muted-foreground">{r.reason ?? "—"}</td>
+                  <td className="td max-w-[22rem] whitespace-normal text-muted-foreground">{r.reason === "CODE" ? t("reports.reprints.byCode") : (r.reason ?? "—")}</td>
                 </tr>
               ))}
             </tbody>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { desktopApp, printPage, printWithDialog } from "../../lib/platform";
 import { PrintStatus, type PrintState } from "../../components/PrintStatus";
 import { PrinterSettingsDialog } from "../../components/PrinterSettingsDialog";
-import { ReprintReasonDialog } from "../../components/ReprintReasonDialog";
+import { ReprintCodeDialog } from "../../components/ReprintCodeDialog";
 import { saleDrafts } from "../../lib/till/saleDrafts";
 import QRCode from "qrcode";
 import {
@@ -585,13 +585,47 @@ export function SaleComplete({
     Object.fromEntries(sale.tickets.map((tk) => [tk.id, tk.printCount ?? 0])),
   );
   const [copyMarks, setCopyMarks] = useState<Record<string, number>>({});
-  const [askReason, setAskReason] = useState<{ target: PrintTarget; viaDialog: boolean } | null>(null);
-  const lastReason = useRef<string | null>(null);
+  const [askCode, setAskCode] = useState<{ target: PrintTarget; viaDialog: boolean } | null>(null);
+  // The supervisor's code given for this sale's last reprint (it holds until midnight): "Réessayer" uses it again.
+  const lastCode = useRef<string | null>(null);
   // The tickets whose QR code is on the paper for this print.
   const ticketsOn = (target: PrintTarget) =>
     target === "tickets" ? separateTickets : target === "receipt" ? sale.tickets.filter((tk) => modeOf(tk.ticketTypeId) === "STANDARD") : sale.tickets;
 
-  const print = (target: PrintTarget, viaDialog = false, reason: string | null = null) => {
+  const send = async (target: PrintTarget, viaDialog: boolean, again: boolean) => {
+    const onPaper = ticketsOn(target);
+    setPrintTarget(target);
+    setPrintState({ phase: "printing" });
+    // Let React apply the print:hidden classes (and the copy marks) before printing.
+    await new Promise((r) => setTimeout(r, 60));
+    const outcome = viaDialog
+      ? await printWithDialog()
+      : await printPage(printer?.printerName, printer?.paperWidth ?? design.receipt.paperWidth);
+    setPrintState({ phase: "done", outcome });
+    setCopyMarks({});
+    const printed = outcome.kind === "sent" || outcome.kind === "browser" || (outcome.kind === "dialog" && outcome.result !== "CANCELLED");
+    // A first print counts once it reached the printer (a failed one can simply be tried again).
+    if (!again && printed && onPaper.length > 0) {
+      till
+        .recordPrint(session, sale.transactionId, onPaper, null)
+        .then((now) => setPrintCounts((c) => ({ ...c, ...now })))
+        .catch(() => {
+          /* counted on the next print */
+        });
+    }
+  };
+
+  /** A reprint: the code is checked and the copy counted first (it can't happen unrecorded), then marked on paper. Throws when refused. */
+  const printCopy = async (target: PrintTarget, viaDialog: boolean, code: string) => {
+    const now = await till.recordPrint(session, sale.transactionId, ticketsOn(target), code);
+    lastCode.current = code;
+    setAskCode(null);
+    setPrintCounts((c) => ({ ...c, ...now }));
+    setCopyMarks(Object.fromEntries(Object.entries(now).filter(([, no]) => no > 1)));
+    await send(target, viaDialog, true);
+  };
+
+  const print = (target: PrintTarget, viaDialog = false) => {
     void (async () => {
       const onPaper = ticketsOn(target);
       // The till's own count decides, not what this screen remembers: printed, then
@@ -600,41 +634,16 @@ export function SaleComplete({
       const counts = fresh ? Object.fromEntries(fresh.tickets.map((tk) => [tk.id, tk.printCount ?? 0])) : printCounts;
       if (fresh) setPrintCounts(counts);
       const again = onPaper.some((tk) => (counts[tk.id] ?? 0) > 0);
-      // A reprint: first why, then recorded (before printing — it can't happen unrecorded), then marked on paper.
-      if (again && !reason) {
-        setAskReason({ target, viaDialog });
-        return;
-      }
-      setPrintTarget(target);
-      setPrintState({ phase: "printing" });
-      if (again) {
+      if (!again) return send(target, viaDialog, false);
+      // Printing again after a failed reprint: the code already given still holds today.
+      if (lastCode.current) {
         try {
-          const now = await till.recordPrint(session, sale.transactionId, onPaper, reason);
-          lastReason.current = reason;
-          setPrintCounts((c) => ({ ...c, ...now }));
-          setCopyMarks(Object.fromEntries(Object.entries(now).filter(([, no]) => no > 1)));
+          return await printCopy(target, viaDialog, lastCode.current);
         } catch {
-          setPrintState({ phase: "done", outcome: { kind: "error", code: "REPRINT_NOT_RECORDED" } });
-          return;
+          lastCode.current = null;
         }
       }
-      // Let React apply the print:hidden classes (and the copy marks) before printing.
-      await new Promise((r) => setTimeout(r, 60));
-      const outcome = viaDialog
-        ? await printWithDialog()
-        : await printPage(printer?.printerName, printer?.paperWidth ?? design.receipt.paperWidth);
-      setPrintState({ phase: "done", outcome });
-      setCopyMarks({});
-      const printed = outcome.kind === "sent" || outcome.kind === "browser" || (outcome.kind === "dialog" && outcome.result !== "CANCELLED");
-      // A first print counts once it reached the printer (a failed one can simply be tried again).
-      if (!again && printed && onPaper.length > 0) {
-        till
-          .recordPrint(session, sale.transactionId, onPaper, null)
-          .then((now) => setPrintCounts((c) => ({ ...c, ...now })))
-          .catch(() => {
-            /* counted on the next print */
-          });
-      }
+      setAskCode({ target, viaDialog });
     })();
   };
 
@@ -751,8 +760,8 @@ export function SaleComplete({
                 <PrintStatus
                   state={printState}
                   noPrinterChosen={desktopApp.available() && printer !== null && !printer.printerName}
-                  onRetry={() => print(printTarget, false, lastReason.current)}
-                  onDialog={() => print(printTarget, true, lastReason.current)}
+                  onRetry={() => print(printTarget, false)}
+                  onDialog={() => print(printTarget, true)}
                   onSettings={() => setPrinterOpen(true)}
                 />
               </div>
@@ -768,15 +777,11 @@ export function SaleComplete({
         </section>
 
         {printerOpen && <PrinterSettingsDialog onClose={() => setPrinterOpen(false)} />}
-        {askReason && (
-          <ReprintReasonDialog
-            count={ticketsOn(askReason.target).length}
-            onCancel={() => setAskReason(null)}
-            onConfirm={(why) => {
-              const { target, viaDialog } = askReason;
-              setAskReason(null);
-              print(target, viaDialog, why);
-            }}
+        {askCode && (
+          <ReprintCodeDialog
+            count={ticketsOn(askCode.target).length}
+            onCancel={() => setAskCode(null)}
+            onSubmit={(code) => printCopy(askCode.target, askCode.viaDialog, code)}
           />
         )}
 
